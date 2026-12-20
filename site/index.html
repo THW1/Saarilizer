@@ -4,24 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Saarilizer</title>
-<meta name="claude:search" content="Saarilizer measures German states in units of another state, by default the Saarland: pick a state and a reference, and the page puzzles as many whole copies of the reference as fit into it, rotated and shifted, and prints the count next to the area ratio. German and English. A playful map tool in the spirit of The True Size, drawn as flat coloured shapes on a pink newspaper-style page.">
+<meta name="claude:search" content="Saarilizer measures countries and regions worldwide in units of another territory, by default the German Saarland: pick a target and a unit, and the page puzzles as many whole copies of the unit as fit into it, rotated and shifted, and prints the count next to the area ratio. German and English. A playful map tool in the spirit of The True Size, drawn as flat coloured shapes on a pink newspaper-style page.">
 <!-- === CONTEXT ===
-Purpose:     The Saarilizer page: how many whole copies of a reference Land (default Saarland)
-             fit into a target Land. German and English UI.
+Purpose:     The Saarilizer page: how many whole copies of a reference territory (default
+             Saarland) fit into a target territory. Countries and their first-level regions
+             worldwide (M4). German and English UI.
 Decisions:   Land area for packing; whole copies only, ratio printed beside the count; mirrored
              copies only in an opt-in cheat mode (decisions of 20 Dec 2026, design report).
-             M3: any Land as reference; "with water" switches the RATIO to official total areas
-             (Statistikportal 2023) — packing stays on land geometry, because the only boundary
-             data reachable at build time (Natural Earth) is land only.
-             Multi-part references (Bremen, islands): free parts (default) or main part only.
-             Drawing in the target's own LAEA plane on a canvas, no base map.
-             Permalink = #<target> or #<target>--<reference> (slugs of the German names); the
-             artifact host passes only plain hashes, GitHub Pages does not care.
+             Water ratio only where official figures exist (German Länder); no water for
+             other territories (decision of 20 Dec 2026).
+             Data: data/index.json (names, areas) at load, data/<ADM0_A3>.json per country on
+             demand (country + regions), from tools/prep_world.py.
+             Multi-part references: free parts (default) or main part only. Multi-part targets
+             are packed per component by the engine.
+             Drawing in the target's own LAEA plane on a canvas, no base map. The view frames
+             the main part and parts near it; copies in remote parts (overseas) are counted
+             and mentioned, not drawn.
+             Permalink = #<target id>--<reference id>, ids lowercase (deu, de-by, fra, us-tx);
+             older #bayern--hamburg links (German Land slugs) still resolve.
              Language: stored choice, else browser language (de* -> German, else English).
-Related:     engine.js (Web Worker, packing; posts progress/done), laender.json
-             (parts per Land, from tools/prep_laender.py).
-Limitations: Natural Earth 1:10M boundaries; results depend on CPU speed because restarts run
-             until the time budget ends.
+Related:     engine.js (Web Worker, packing; posts progress/done).
+Limitations: Natural Earth 1:10M boundaries; very large countries are distorted towards
+             their edges (areas exact); results depend on CPU speed (time-budgeted restarts).
 === END CONTEXT === -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap">
@@ -29,6 +33,7 @@ Limitations: Natural Earth 1:10M boundaries; results depend on CPU speed because
 :root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f6ebe6);--soft:light-dark(#6b5a55,#b9a7a0);--land:light-dark(#fff6f2,#2c221e);--line:light-dark(#1a1817,#f6ebe6);--teal:light-dark(#0d7680,#3fb1ba);--claret:light-dark(#990f3d,#e0567f);--card:light-dark(#fff2ed,#251c18)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
 h1,h2{font-weight:800;line-height:1.05;margin:0}
 .wrap{max-width:1240px;margin:0 auto;padding:20px 16px}
@@ -43,7 +48,9 @@ header p{margin:6px 0 0;max-width:60ch;color:var(--soft)}
 #lang{width:auto;min-width:96px;margin:0;background:none;color:var(--ink);border-color:var(--line);font-weight:600}
 .stage{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:24px;margin-top:20px}
 @media(max-width:760px){.stage{grid-template-columns:minmax(0,1fr)}}
-label{display:block;font-weight:600;font-size:14px;margin:14px 0 4px}
+label{display:block;font-weight:600;font-size:14px;margin:10px 0 4px}
+fieldset{border:0;padding:0;margin:14px 0 0}
+legend{font-weight:800;font-size:15px;padding:0}
 select,button{font:inherit;font-size:16px;width:100%;min-height:44px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px}
 .check{display:flex;gap:10px;align-items:center;font-weight:400;margin-top:12px;min-height:44px}
 .check input{width:22px;height:22px;flex:none;accent-color:var(--claret)}
@@ -71,10 +78,14 @@ select,button{font:inherit;font-size:16px;width:100%;min-height:44px;border-radi
 </header>
 <div class="stage">
 <form id="f">
-<label for="target" data-t="target"></label>
-<select id="target"></select>
-<label for="ref" data-t="ref"></label>
-<select id="ref"></select>
+<fieldset><legend data-t="target"></legend>
+<label for="tc" data-t="country"></label><select id="tc"></select>
+<label for="tr" data-t="region"></label><select id="tr"></select>
+</fieldset>
+<fieldset><legend data-t="ref"></legend>
+<label for="rc" data-t="country"></label><select id="rc"></select>
+<label for="rr" data-t="region"></label><select id="rr"></select>
+</fieldset>
 <div id="partsBox" hidden>
 <label for="parts" data-t="parts"></label>
 <select id="parts"><option value="free"></option><option value="main"></option></select>
@@ -83,7 +94,7 @@ select,button{font:inherit;font-size:16px;width:100%;min-height:44px;border-radi
 <select id="rot"><option value="24"></option><option value="8"></option><option value="1"></option></select>
 <label for="budget" data-t="budget"></label>
 <select id="budget"><option value="2000"></option><option value="5000" selected></option><option value="10000"></option></select>
-<label class="check" for="water"><input type="checkbox" id="water"> <span data-t="water"></span></label>
+<label class="check" for="water" id="waterBox" hidden><input type="checkbox" id="water"> <span data-t="water"></span></label>
 <label class="check" for="cheat"><input type="checkbox" id="cheat"> <span data-t="cheat"></span></label>
 <button id="go" type="submit"></button>
 <div class="result" id="result" aria-live="polite"></div>
@@ -105,7 +116,7 @@ select,button{font:inherit;font-size:16px;width:100%;min-height:44px;border-radi
 footer{font-size:13px;color:var(--soft)}
 footer a{color:inherit}
 </style>
-<section class="all">
+<section class="all" id="all">
 <div class="wrap">
 <h2 id="allTitle"></h2>
 <p id="allText"></p>
@@ -122,17 +133,12 @@ footer a{color:inherit}
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// English names by ISO code; German names come from laender.json.
-const EN = { 'DE-BW': 'Baden-Württemberg', 'DE-BY': 'Bavaria', 'DE-BE': 'Berlin', 'DE-BB': 'Brandenburg',
-  'DE-HB': 'Bremen', 'DE-HH': 'Hamburg', 'DE-HE': 'Hesse', 'DE-MV': 'Mecklenburg-Western Pomerania',
-  'DE-NI': 'Lower Saxony', 'DE-NW': 'North Rhine-Westphalia', 'DE-RP': 'Rhineland-Palatinate', 'DE-SL': 'Saarland',
-  'DE-SN': 'Saxony', 'DE-ST': 'Saxony-Anhalt', 'DE-SH': 'Schleswig-Holstein', 'DE-TH': 'Thuringia' };
-
 const T = {
   de: {
-    intro: 'Wie viele Saarländer passen hinein? Ganze Kopien eines Landes, verschoben und gedreht, so dicht wie es in ein paar Sekunden geht.',
-    target: 'Bundesland', ref: 'Maßeinheit (Referenzland)', parts: 'Exklaven und Inseln der Referenz',
-    partsOpt: ['frei im Land verteilen', 'weglassen, nur Hauptteil'],
+    intro: 'Wie viele Saarländer passen hinein? Ganze Kopien eines Gebiets, verschoben und gedreht, so dicht wie es in ein paar Sekunden geht – für Länder und Regionen weltweit.',
+    target: 'Gebiet', ref: 'Maßeinheit', country: 'Staat', region: 'Region', whole: '– ganzer Staat –',
+    parts: 'Exklaven und Inseln der Maßeinheit',
+    partsOpt: ['frei im Gebiet verteilen', 'weglassen, nur Hauptteil'],
     rot: 'Drehungen', rotOpt: ['alle 15° (24 Lagen)', 'alle 45° (8 Lagen)', 'nur Norden oben'],
     budget: 'Rechenzeit', budgetOpt: ['2 Sekunden', '5 Sekunden', '10 Sekunden'],
     water: 'Wasserflächen einrechnen (amtliche Gesamtfläche, ändert nur das Verhältnis)',
@@ -145,26 +151,30 @@ const T = {
     eff: p => `Puzzle-Ausbeute <b>${p} %</b> der Obergrenze`,
     partsFree: (r, k) => `${r} besteht hier aus ${k} Teilen; eine Kopie zählt erst, wenn alle Teile liegen (gleiche Farbe)`,
     partsMain: (r, p) => `Nur der Hauptteil von ${r} (${p} % der Fläche)`,
-    dropped: p => `Inseln unter 0,5 % der Fläche weggelassen (zusammen ${p} %)`,
+    dropped: p => `Inseln und Exklaven unter 0,5 % der Fläche weggelassen (zusammen ${p} %)`,
     mirrored: n => `${n} davon gespiegelt (blasser)`,
+    remote: n => `${n} weitere Kopie${n === 1 ? '' : 'n'} in entfernten Gebietsteilen (nicht gezeichnet)`,
     running: n => `Suche läuft … ${n} Durchläufe`,
     stopped: n => `Angehalten nach ${n} Durchläufen`,
-    checked: (n, s) => `Geprüft: keine Überlappung, alle Kopien ganz im Land · ${n} Durchläufe in ${s} s`,
+    checked: (n, s) => `Geprüft: keine Überlappung, alle Kopien ganz im Gebiet · ${n} Durchläufe in ${s} s`,
     warn: n => `Warnung: ${n} Eckpunkte außerhalb`,
+    partial: 'Zeitlimit erreicht, bevor der erste Durchlauf fertig war: die Zahl ist eine grobe Untergrenze.',
+    big: 'Sehr große Gebiete sind zum Rand hin verzerrt dargestellt; die Flächen stimmen.',
     smaller: (t, r) => `${t} ist kleiner als ${r}: hier passt keine ganze Kopie hinein.`,
-    same: 'Ziel und Maßeinheit sind dasselbe Land: das Verhältnis ist 1.',
+    same: 'Gebiet und Maßeinheit sind dasselbe: das Verhältnis ist 1.',
     tag: t => `${t}, Norden oben`, map: (t, r) => `Karte von ${t} mit eingepuzzelten Kopien von ${r}`,
-    allTitle: r => `Alle Länder in ${r === 'Saarland' ? 'Saarländern' : 'Einheiten ' + r}`,
-    allText: w => `Flächenverhältnis (${w ? 'amtliche Gesamtfläche mit Wasser' : 'Landfläche'}). Das ist die Obergrenze; wie viele ganze Kopien wirklich hineinpassen, zeigt das Puzzle oben. Klick auf ein Land startet es.`,
-    foot1: 'Grenzen: <a href="https://www.naturalearthdata.com/">Natural Earth</a> 1:10 Mio., gemeinfrei; Landflächen daraus im flächentreuen Lambert-Azimutalentwurf berechnet (das Saarland misst so 2.654 km², amtlich 2.572 km²). Gesamtflächen mit Wasser: <a href="https://www.statistikportal.de/de/bevoelkerung/flaeche-und-bevoelkerung">Statistikportal</a>, Stand 2023. Die Anzahl ist eine Untergrenze: eine Heuristik, kein Optimum. Jede Kopie liegt garantiert vollständig im Land und überlappt keine andere.',
+    allTitle: (c, r) => `Regionen von ${c} in ${r === 'Saarland' ? 'Saarländern' : 'Einheiten ' + r}`,
+    allText: w => `Flächenverhältnis (${w ? 'amtliche Gesamtfläche mit Wasser' : 'Landfläche'}). Das ist die Obergrenze; wie viele ganze Kopien wirklich hineinpassen, zeigt das Puzzle oben. Klick auf eine Region startet sie.`,
+    foot1: 'Grenzen: <a href="https://www.naturalearthdata.com/">Natural Earth</a> 1:10 Mio., gemeinfrei; Flächen daraus im flächentreuen Lambert-Azimutalentwurf berechnet (das Saarland misst so 2.654 km², amtlich 2.572 km²). Gesamtflächen mit Wasser der deutschen Länder: <a href="https://www.statistikportal.de/de/bevoelkerung/flaeche-und-bevoelkerung">Statistikportal</a>, Stand 2023. Grenzverläufe folgen Natural Earth und sind keine Stellungnahme zu umstrittenen Gebieten. Die Anzahl ist eine Untergrenze: eine Heuristik, kein Optimum. Jede Kopie liegt garantiert vollständig im Gebiet und überlappt keine andere.',
     foot2: 'Quellcode: <a href="https://github.com/THW1/Saarilizer">github.com/THW1/Saarilizer</a>',
     fail: 'Die Berechnung ist fehlgeschlagen. Bitte neu laden.', nodata: 'Die Grenzdaten konnten nicht geladen werden.',
     locale: 'de-DE',
   },
   en: {
-    intro: 'How many Saarlands fit in? Whole copies of one German state, moved and rotated, packed as tightly as a few seconds allow.',
-    target: 'State', ref: 'Unit (reference state)', parts: 'Exclaves and islands of the reference',
-    partsOpt: ['place anywhere in the state', 'leave out, main part only'],
+    intro: 'How many Saarlands fit in? Whole copies of one territory, moved and rotated, packed as tightly as a few seconds allow – for countries and regions worldwide.',
+    target: 'Territory', ref: 'Unit', country: 'Country', region: 'Region', whole: '– whole country –',
+    parts: 'Exclaves and islands of the unit',
+    partsOpt: ['place anywhere in the territory', 'leave out, main part only'],
     rot: 'Rotations', rotOpt: ['every 15° (24 positions)', 'every 45° (8 positions)', 'north up only'],
     budget: 'Computing time', budgetOpt: ['2 seconds', '5 seconds', '10 seconds'],
     water: 'Include water areas (official total area, changes the ratio only)',
@@ -176,18 +186,21 @@ const T = {
     eff: p => `Puzzle yield <b>${p} %</b> of the upper limit`,
     partsFree: (r, k) => `${r} has ${k} parts here; a copy counts only when all its parts are placed (same colour)`,
     partsMain: (r, p) => `Main part of ${r} only (${p} % of its area)`,
-    dropped: p => `Islands below 0.5 % of the area left out (${p} % together)`,
+    dropped: p => `Islands and exclaves below 0.5 % of the area left out (${p} % together)`,
     mirrored: n => `${n} of them mirrored (paler)`,
+    remote: n => `${n} more cop${n === 1 ? 'y' : 'ies'} in remote parts (not drawn)`,
     running: n => `Searching … ${n} runs`,
     stopped: n => `Stopped after ${n} runs`,
     checked: (n, s) => `Checked: no overlap, every copy fully inside · ${n} runs in ${s} s`,
     warn: n => `Warning: ${n} vertices outside`,
+    partial: 'Time limit reached before the first run finished: the count is a rough lower bound.',
+    big: 'Very large territories are drawn distorted towards their edges; the areas are exact.',
     smaller: (t, r) => `${t} is smaller than ${r}: no whole copy fits.`,
-    same: 'Target and unit are the same state: the ratio is 1.',
+    same: 'Territory and unit are the same: the ratio is 1.',
     tag: t => `${t}, north up`, map: (t, r) => `Map of ${t} with copies of ${r} puzzled in`,
-    allTitle: r => `All states in units of ${r}`,
-    allText: w => `Area ratio (${w ? 'official total area incl. water' : 'land area'}). This is the upper limit; the puzzle above shows how many whole copies really fit. Click a state to run it.`,
-    foot1: 'Boundaries: <a href="https://www.naturalearthdata.com/">Natural Earth</a> 1:10M, public domain; land areas computed in the equal-area Lambert azimuthal projection (this makes the Saarland 2,654 km², officially 2,572 km²). Total areas incl. water: <a href="https://www.statistikportal.de/de/bevoelkerung/flaeche-und-bevoelkerung">Statistikportal</a>, 2023. The count is a lower bound: a heuristic, not an optimum. Every copy is guaranteed to lie fully inside the state and to overlap no other.',
+    allTitle: (c, r) => `Regions of ${c} in units of ${r}`,
+    allText: w => `Area ratio (${w ? 'official total area incl. water' : 'land area'}). This is the upper limit; the puzzle above shows how many whole copies really fit. Click a region to run it.`,
+    foot1: 'Boundaries: <a href="https://www.naturalearthdata.com/">Natural Earth</a> 1:10M, public domain; areas computed in the equal-area Lambert azimuthal projection (this makes the Saarland 2,654 km², officially 2,572 km²). Total areas incl. water of the German Länder: <a href="https://www.statistikportal.de/de/bevoelkerung/flaeche-und-bevoelkerung">Statistikportal</a>, 2023. Boundaries follow Natural Earth and imply no position on disputed areas. The count is a lower bound: a heuristic, not an optimum. Every copy is guaranteed to lie fully inside the territory and to overlap no other.',
     foot2: 'Source code: <a href="https://github.com/THW1/Saarilizer">github.com/THW1/Saarilizer</a>',
     fail: 'The computation failed. Please reload.', nodata: 'The boundary data could not be loaded.',
     locale: 'en-GB',
@@ -199,16 +212,48 @@ try { lang = localStorage.getItem('saari-lang') || ''; } catch (e) { lang = ''; 
 if (!T[lang]) lang = (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en';
 const t = () => T[lang];
 const nf = (v, d) => v.toLocaleString(t().locale, { minimumFractionDigits: d, maximumFractionDigits: d });
+const nm = x => (x.name && (x.name[lang] || x.name.en || x.name.de)) || x.id;
 const slug = n => n.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z]+/g, '-');
-let L = [], worker = null, shown = null, last = null;
-const byCode = c => L.find(x => x.code === c);
-const nm = x => lang === 'de' ? x.name : EN[x.code] || x.name;
 const flat = x => x.parts.flatMap(p => p.rings);
 const keptParts = r => r.parts.filter((p, k) => k === 0 || p.area / r.area >= 0.005);
+
+let IDX = [], worker = null, shown = null, last = null;
+const files = {};
+// One file per country: the country itself plus its regions (tools/prep_world.py).
+const loadCountry = id => files[id] || (files[id] = fetch(`data/${id}.json`).then(r => {
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}));
+async function pick(cSel, rSel) {
+  const c = await loadCountry($(cSel).value);
+  const rid = $(rSel).value;
+  return rid ? c.subs.find(u => u.id === rid) || c : c;
+}
 
 // Canvas cannot parse light-dark(); resolve tokens through a probe element instead.
 const probe = document.createElement('i'); probe.hidden = true; document.body.append(probe);
 function css(v) { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }
+
+const bboxOf = rings => {
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (const r of rings) for (let k = 0; k < r.length; k += 2) {
+    a = Math.min(a, r[k]); c = Math.max(c, r[k]); b = Math.min(b, r[k + 1]); d = Math.max(d, r[k + 1]);
+  }
+  return [a, b, c, d];
+};
+// View: the main part plus parts whose box centre lies within 1.5 main diagonals of it.
+// Overseas parts (French Guiana for France) stay out of the picture.
+function viewBox(tg) {
+  const m = bboxOf(tg.parts[0].rings);
+  const cx = (m[0] + m[2]) / 2, cy = (m[1] + m[3]) / 2, D = 1.5 * Math.hypot(m[2] - m[0], m[3] - m[1]);
+  for (const p of tg.parts) {
+    const q = bboxOf(p.rings);
+    if (Math.hypot((q[0] + q[2]) / 2 - cx, (q[1] + q[3]) / 2 - cy) > D) continue;
+    m[0] = Math.min(m[0], q[0]); m[1] = Math.min(m[1], q[1]); m[2] = Math.max(m[2], q[2]); m[3] = Math.max(m[3], q[3]);
+  }
+  return m;
+}
+const inBox = (rings, B) => { const q = bboxOf(rings); return q[0] >= B[0] - 1 && q[2] <= B[2] + 1 && q[1] >= B[1] - 1 && q[3] <= B[3] + 1; };
 
 function draw() {
   const cv = $('cv'), box = $('map'), dpr = devicePixelRatio || 1;
@@ -218,11 +263,7 @@ function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
   if (!shown) return;
-  const tr = flat(shown.target);
-  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
-  for (const r of tr) for (let k = 0; k < r.length; k += 2) {
-    a = Math.min(a, r[k]); c = Math.max(c, r[k]); b = Math.min(b, r[k + 1]); d = Math.max(d, r[k + 1]);
-  }
+  const [a, b, c, d] = shown.view;
   const pad = 24, sc = Math.min((w - 2 * pad) / (c - a), (h - 2 * pad - 20) / (d - b));
   const ox = (w - (c - a) * sc) / 2, oy = (h - 20 - (d - b) * sc) / 2;
   const path = rings => {
@@ -235,23 +276,24 @@ function draw() {
       g.closePath();
     }
   };
-  path(tr);
+  path(flat(shown.target));
   g.fillStyle = css('--land'); g.fill('evenodd');
-  g.lineWidth = 1.5; g.strokeStyle = css('--line'); g.stroke();
+  g.lineWidth = 1.2; g.strokeStyle = css('--line'); g.stroke();
   const cols = [css('--teal'), css('--claret')];
   const B = shown.best;
+  const fs = Math.max(10, Math.min(22, Math.sqrt(shown.ref.parts[0].area) * sc / 5));
   if (B) B.copies.forEach((cp, i) => {
     path(cp);
     g.fillStyle = cols[B.set[i] % 2]; g.globalAlpha = B.mirrored[i] ? 0.55 : 0.85; g.fill();
     g.globalAlpha = 1; g.lineWidth = 1; g.strokeStyle = css('--land'); g.stroke();
-    if (B.part[i] !== 0) return;
+    if (B.part[i] !== 0 || fs < 11 || B.count > 400) return;
     let sx = 0, sy = 0, n = 0;
     for (const r of cp) for (let k = 0; k < r.length; k += 2) { sx += r[k]; sy += r[k + 1]; n++; }
-    g.fillStyle = '#fff'; g.font = `800 ${Math.max(10, Math.min(22, Math.sqrt(shown.ref.parts[0].area) * sc / 5))}px "Libre Franklin",sans-serif`;
+    g.fillStyle = '#fff'; g.font = `800 ${fs}px "Libre Franklin",sans-serif`;
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(String(B.set[i] + 1), ox + (sx / n - a) * sc, oy + (d - sy / n) * sc);
   });
-  const km = [10, 20, 50, 100].find(k => k * sc > 60) || 100, px = km * sc;
+  const km = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(k => k * sc > 60) || 1000, px = km * sc;
   g.strokeStyle = css('--line'); g.lineWidth = 2;
   g.beginPath(); g.moveTo(w - pad - px, h - 14); g.lineTo(w - pad, h - 14); g.stroke();
   g.fillStyle = css('--ink'); g.font = '600 12px "Libre Franklin",sans-serif'; g.textAlign = 'right'; g.textBaseline = 'bottom';
@@ -261,16 +303,17 @@ const ro = new ResizeObserver(draw); ro.observe($('map'));
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
 new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-const ratioOf = (tg, rf) => $('water').checked ? tg.official / rf.official : tg.area / rf.area;
+const waterOk = (tg, rf) => tg.official && rf.official;
+const useWater = (tg, rf) => $('water').checked && waterOk(tg, rf);
+const ratioOf = (tg, rf) => useWater(tg, rf) ? tg.official / rf.official : tg.area / rf.area;
 
 function showResult(m, state) {
   if (!shown) return;
   const tg = shown.target, rf = shown.ref, L1 = t();
   const ratio = ratioOf(tg, rf), n = m && m.best ? m.best.count : 0;
-  const water = $('water').checked;
   const items = [];
-  items.push(water ? L1.ratioWater(nf(ratio, 2), nf(tg.official, 0), nf(rf.official, 0))
-                   : L1.ratioLand(nf(ratio, 2), nf(tg.area, 0), nf(rf.area, 0)));
+  items.push(useWater(tg, rf) ? L1.ratioWater(nf(ratio, 2), nf(tg.official, 0), nf(rf.official, 0))
+    : L1.ratioLand(nf(ratio, ratio < 100 ? 2 : 1), nf(tg.area, tg.area < 10 ? 2 : 0), nf(rf.area, rf.area < 10 ? 2 : 0)));
   if (ratio >= 1 && tg !== rf) items.push(L1.eff(nf(100 * n / ratio, 0)));
   const kept = keptParts(rf);
   if (kept.length > 1) {
@@ -280,15 +323,23 @@ function showResult(m, state) {
   if (rf.parts.length > kept.length && $('parts').value !== 'main') {
     items.push(L1.dropped(nf(100 * (1 - kept.reduce((s, p) => s + p.area, 0) / rf.area), 1)));
   }
-  if (m && m.best && m.best.mirrored.some(Boolean)) {
-    items.push(L1.mirrored(new Set(m.best.set.filter((s, i) => m.best.mirrored[i] && m.best.part[i] === 0)).size));
+  if (m && m.best) {
+    if (m.best.mirrored.some(Boolean)) {
+      items.push(L1.mirrored(new Set(m.best.set.filter((s, i) => m.best.mirrored[i] && m.best.part[i] === 0)).size));
+    }
+    const off = m.best.copies.filter((cp, i) => m.best.part[i] === 0 && !inBox(cp, shown.view)).length;
+    if (off) items.push(L1.remote(off));
   }
   if (state === 'running') items.push(L1.running(m ? m.runs : 0));
   else if (state === 'stopped' && m) items.push(L1.stopped(m.runs));
   else if (state === 'done' && m && m.runs) items.push(m.bad === 0 ? L1.checked(m.runs, nf(m.ms / 1000, 1)) : L1.warn(m.bad));
-  const note = tg === rf ? L1.same : tg.area < rf.area ? L1.smaller(nm(tg), nm(rf)) : '';
-  $('result').innerHTML = `<h2>${L1.head(esc(nm(tg)), n, esc(nm(rf)), rf.code === 'DE-SL')}</h2>
-<ul class="facts">${items.map(x => `<li>${x}</li>`).join('')}</ul>${note ? `<p class="note">${esc(note)}</p>` : ''}`;
+  const notes = [];
+  if (tg === rf) notes.push(L1.same);
+  else if (tg.area < rf.area) notes.push(L1.smaller(nm(tg), nm(rf)));
+  if (state === 'done' && m && m.best && !m.best.complete) notes.push(L1.partial);
+  if (tg.area > 2e6 || rf.area > 2e6) notes.push(L1.big);
+  $('result').innerHTML = `<h2>${L1.head(esc(nm(tg)), n, esc(nm(rf)), rf.id === 'DE-SL')}</h2>
+<ul class="facts">${items.map(x => `<li>${x}</li>`).join('')}</ul>${notes.map(x => `<p class="note">${esc(x)}</p>`).join('')}`;
   $('tag').textContent = L1.tag(nm(tg));
   $('cv').setAttribute('aria-label', L1.map(nm(tg), nm(rf)));
 }
@@ -298,20 +349,30 @@ function setBusy(b) {
   $('go').classList.toggle('stop', b);
 }
 
-function writeHash(tg, rf) {
-  const h = '#' + slug(tg.name) + (rf.code === 'DE-SL' ? '' : '--' + slug(rf.name));
+const idOf = (cSel, rSel) => ($(rSel).value || $(cSel).value).toLowerCase();
+function writeHash() {
+  const tid = idOf('tc', 'tr'), rid = idOf('rc', 'rr');
+  const h = '#' + tid + (rid === 'de-sl' ? '' : '--' + rid);
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 
-function run() {
-  const tg = byCode($('target').value), rf = byCode($('ref').value);
-  if (!tg || !rf) return;
+let runToken = 0;
+async function run() {
+  const token = ++runToken;
   if (worker) worker.terminate();
   worker = null; last = null;
-  shown = { target: tg, ref: rf, best: null };
-  writeHash(tg, rf);
+  let tg, rf;
+  try { [tg, rf] = await Promise.all([pick('tc', 'tr'), pick('rc', 'rr')]); } catch (e) {
+    $('result').innerHTML = `<p class="note">${esc(t().nodata)}</p>`; return;
+  }
+  if (token !== runToken) return;
+  shown = { target: tg, ref: rf, best: null, view: viewBox(tg) };
+  $('waterBox').hidden = !waterOk(tg, rf);
+  $('partsBox').hidden = keptParts(rf).length < 2;
+  writeHash();
   draw();
-  if (tg === rf || tg.area < rf.parts[0].area) { setBusy(false); showResult(null, 'done'); return; }
+  rows();
+  if (tg === rf || !tg.parts.some(p => p.area >= rf.parts[0].area)) { setBusy(false); showResult(null, 'done'); return; }
   showResult(null, 'running');
   worker = new Worker('engine.js');
   setBusy(true);
@@ -325,28 +386,43 @@ function run() {
   };
   worker.onerror = () => { $('result').innerHTML = `<p class="note">${esc(t().fail)}</p>`; worker = null; setBusy(false); };
   worker.postMessage({
-    target: { rings: flat(tg) },
+    target: { parts: tg.parts },
     reference: { area: rf.area, parts: rf.parts },
     options: { rotations: +$('rot').value, mirror: $('cheat').checked, budgetMs: +$('budget').value,
       detail: 3000, seed: 1, partsPolicy: $('parts').value },
   });
 }
 
+// Bar list: regions of the target's country, measured in the current unit.
 function rows() {
-  const rf = byCode($('ref').value);
-  const list = L.filter(x => x !== rf).sort((p, q) => ratioOf(q, rf) - ratioOf(p, rf));
-  const max = ratioOf(list[0], rf);
-  $('allTitle').textContent = t().allTitle(nm(rf));
-  $('allText').textContent = t().allText($('water').checked);
-  $('rows').innerHTML = list.map(x => `<button type="button" class="row" data-code="${esc(x.code)}"><span>${esc(nm(x))}</span><span class="bar" style="width:${(100 * ratioOf(x, rf) / max).toFixed(1)}%"></span><span class="v">${nf(ratioOf(x, rf), 2)}</span></button>`).join('');
+  if (!shown) return;
+  const c = IDX.find(x => x.id === $('tc').value), rf = shown.ref;
+  if (!c || !c.subs.length) { $('all').hidden = true; return; }
+  $('all').hidden = false;
+  const file = files[c.id];
+  const list = c.subs.map(u => ({ ...u, official: undefined }));
+  file.then(f => {
+    for (const u of list) { const full = f.subs.find(x => x.id === u.id); if (full) u.official = full.official; }
+    list.sort((p, q) => ratioOf(q, rf) - ratioOf(p, rf));
+    const max = ratioOf(list[0], rf) || 1, shownList = list.slice(0, 60);
+    $('allTitle').textContent = t().allTitle(nm(c), nm(rf));
+    $('allText').textContent = t().allText(useWater(list[0], rf));
+    $('rows').innerHTML = shownList.map(x => `<button type="button" class="row" data-id="${esc(x.id)}"><span>${esc(nm(x))}</span><span class="bar" style="width:${(100 * ratioOf(x, rf) / max).toFixed(1)}%"></span><span class="v">${nf(ratioOf(x, rf), ratioOf(x, rf) < 100 ? 2 : 0)}</span></button>`).join('');
+  }).catch(() => {});
 }
 
-function fillSelects() {
-  const keep = [$('target').value, $('ref').value];
-  const opts = [...L].sort((p, q) => nm(p).localeCompare(nm(q), t().locale))
-    .map(x => `<option value="${esc(x.code)}">${esc(nm(x))}</option>`).join('');
-  $('target').innerHTML = opts; $('ref').innerHTML = opts;
-  $('target').value = keep[0] || 'DE-BY'; $('ref').value = keep[1] || 'DE-SL';
+function fillCountries() {
+  const opts = [...IDX].sort((p, q) => nm(p).localeCompare(nm(q), t().locale))
+    .map(x => `<option value="${esc(x.id)}">${esc(nm(x))}</option>`).join('');
+  for (const id of ['tc', 'rc']) { const v = $(id).value; $(id).innerHTML = opts; if (v) $(id).value = v; }
+}
+function fillRegions(cSel, rSel, keep) {
+  const c = IDX.find(x => x.id === $(cSel).value);
+  const subs = c ? [...c.subs].sort((p, q) => nm(p).localeCompare(nm(q), t().locale)) : [];
+  $(rSel).innerHTML = `<option value="">${esc(t().whole)}</option>` +
+    subs.map(u => `<option value="${esc(u.id)}">${esc(nm(u))}</option>`).join('');
+  $(rSel).value = keep && subs.some(u => u.id === keep) ? keep : '';
+  $(rSel).disabled = !subs.length;
 }
 
 function applyLang() {
@@ -360,16 +436,31 @@ function applyLang() {
   $('lang').setAttribute('aria-label', L1.other);
   $('foot1').innerHTML = L1.foot1; $('foot2').innerHTML = L1.foot2;
   setBusy(!!worker);
-  if (L.length) { fillSelects(); rows(); showResult(last, worker ? 'running' : last && last.type !== 'done' ? 'stopped' : 'done'); }
+  if (IDX.length) {
+    fillCountries();
+    fillRegions('tc', 'tr', $('tr').value); fillRegions('rc', 'rr', $('rr').value);
+    rows();
+    showResult(last, worker ? 'running' : last && last.type !== 'done' ? 'stopped' : 'done');
+  }
 }
 
-function syncParts() { $('partsBox').hidden = keptParts(byCode($('ref').value)).length < 2; }
-
+// Resolves an id from the hash: country (deu), region (de-by), or an old German Land slug (bayern).
+function resolve(id) {
+  if (!id) return null;
+  const up = id.toUpperCase();
+  const c = IDX.find(x => x.id === up);
+  if (c) return [c.id, ''];
+  for (const x of IDX) {
+    const u = x.subs.find(s => s.id.toUpperCase() === up || (x.id === 'DEU' && slug(s.name.de || '') === id));
+    if (u) return [x.id, u.id];
+  }
+  return null;
+}
 function fromHash() {
-  const [a, b] = location.hash.slice(1).split('--');
-  const tg = L.find(x => slug(x.name) === a), rf = L.find(x => slug(x.name) === b);
-  if (tg) $('target').value = tg.code;
-  $('ref').value = rf ? rf.code : 'DE-SL';
+  const [a, b] = location.hash.slice(1).toLowerCase().split('--');
+  const tg = resolve(a) || ['DEU', 'DE-BY'], rf = resolve(b) || ['DEU', 'DE-SL'];
+  $('tc').value = tg[0]; fillRegions('tc', 'tr', tg[1]);
+  $('rc').value = rf[0]; fillRegions('rc', 'rr', rf[1]);
 }
 
 $('lang').onclick = () => {
@@ -383,20 +474,21 @@ $('go').onclick = ev => {
   showResult(last, 'stopped');
 };
 $('f').addEventListener('submit', e => { e.preventDefault(); if (!worker) run(); });
-$('ref').addEventListener('change', () => { syncParts(); rows(); run(); });
-$('target').addEventListener('change', run);
+$('tc').addEventListener('change', () => { fillRegions('tc', 'tr', ''); run(); });
+$('rc').addEventListener('change', () => { fillRegions('rc', 'rr', ''); run(); });
+$('tr').addEventListener('change', run);
+$('rr').addEventListener('change', run);
 $('water').addEventListener('change', () => { rows(); showResult(last, worker ? 'running' : 'done'); });
-addEventListener('hashchange', () => { fromHash(); syncParts(); rows(); run(); });
+addEventListener('hashchange', () => { fromHash(); run(); });
 $('rows').onclick = e => {
   const b = e.target.closest('.row'); if (!b) return;
-  $('target').value = b.dataset.code; scrollTo({ top: 0, behavior: 'smooth' }); run();
+  $('tr').value = b.dataset.id; scrollTo({ top: 0, behavior: 'smooth' }); run();
 };
 
 applyLang();
-fetch('laender.json').then(r => r.json()).then(data => {
-  L = data;
-  for (const x of L) x.area = x.parts.reduce((s, p) => s + p.area, 0);
-  fillSelects(); fromHash(); syncParts(); applyLang(); run();
+fetch('data/index.json').then(r => r.json()).then(data => {
+  IDX = data;
+  fillCountries(); fromHash(); applyLang(); run();
 }).catch(() => { $('result').innerHTML = `<p class="note">${esc(t().nodata)}</p>`; });
 }
 </script>

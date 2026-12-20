@@ -23,14 +23,14 @@
 //              Rejected in M2 (no gain on tools/bench.js): double-lattice seed + greedy fill,
 //              ruin-and-recreate, finer cells (detail 6000), 36 rotations.
 // Constraints: Plain ES2017, no imports: must run inside a Blob/file Web Worker and in Node.
-//              Coordinates are planar km (LAEA per territory, see tools/prep_laender.py).
+//              Coordinates are planar km (LAEA per territory, see tools/prep_world.py).
 // Invariants:  Blocked cells only ever grow during one run, so a row in which no orientation
 //              fits stays unusable; the row pointer in greedy() relies on that. Likewise
 //              greedyMinConflict() only ever clears feasibility flags.
 //              Mask row 0 is the lowest row of the shape, so anchor gy compares shapes of
 //              different orientations by their lowest point.
 // Related:     index.html (posts {target, reference, options}, draws "progress"/"done");
-//              laender.json (rings as flat [x0,y0,x1,y1,...] arrays, km).
+//              data/*.json (parts with rings as flat [x0,y0,x1,y1,...] arrays, km).
 // Tests:       node tools/test_engine.js (correctness), node tools/bench.js (quality)
 // Limitations: Count is a lower bound (heuristic). Cell size trades accuracy for speed:
 //              each copy loses about half a cell along its border. Quality plateaus near
@@ -294,6 +294,7 @@ function greedyMinConflict(B, oris, opt, rnd) {
   const feas = oris.map(() => new Uint8Array(N));
   const cnt = new Int32Array(N);
   oris.forEach((o, k) => {
+    if (opt.until && Date.now() > opt.until) return;
     for (let gy = 0; gy + o.h <= H; gy++) for (let gx = 0; gx + o.w <= W; gx++) {
       if (B.fits(o, gx, gy)) { feas[k][gy * W + gx] = 1; cnt[(gy + o.cy) * W + gx + o.cx]++; }
     }
@@ -355,10 +356,17 @@ function pointIn(rings, x, y) {
   return c;
 }
 
-// Independent sanity check: every copy vertex must lie inside the target (up to 1 m).
+// Independent sanity check: copy vertices must lie inside the target (up to 1 m).
+// The guarantee itself comes from the raster construction; this check only catches bugs.
+// On huge inputs (thousands of copies in Russia) every stride-th vertex is checked so the
+// check stays under ~3e7 point-edge tests.
 function validate(targetRings, copies) {
-  let bad = 0;
+  const tv = targetRings.reduce((n, r) => n + r.length / 2, 0);
+  const cv = copies.reduce((n, cp) => n + cp.reduce((m, r) => m + r.length / 2, 0), 0);
+  const stride = Math.max(1, Math.ceil(cv * tv / 3e7));
+  let bad = 0, i = 0;
   for (const cp of copies) for (const r of cp) for (let k = 0; k < r.length; k += 2) {
+    if (i++ % stride) continue;
     if (!pointIn(targetRings, r[k], r[k + 1])) {
       let ok = false;
       for (const [dx, dy] of [[1e-3, 0], [-1e-3, 0], [0, 1e-3], [0, -1e-3]]) {
@@ -380,8 +388,10 @@ function validate(targetRings, copies) {
 // opt.minPartShare of the area are dropped; opt.partsPolicy 'free' (default) packs the
 // main part first, then each further part anywhere, capped at the main count, trading
 // main copies for space when parts run short; a copy counts once all its parts are
-// placed, surplus parts are removed. 'main' packs the
-// main part only. Each improvement is reported.
+// placed, surplus parts are removed. 'main' packs the main part only.
+// Multi-part targets (M4): every target component big enough for some reference part
+// gets its own board, so far-apart parts (France with its overseas départements) do not
+// blow up one bounding box. Each improvement is reported.
 function pack(target, reference, opt, report) {
   const t0 = Date.now();
   const rnd = mulberry32(opt.seed || 1);
@@ -390,47 +400,63 @@ function pack(target, reference, opt, report) {
   let parts = all.filter((p, k) => k === 0 || p.area / total >= (opt.minPartShare ?? 0.005));
   if (opt.partsPolicy === 'main') parts = parts.slice(0, 1);
   const usedShare = parts.reduce((t, p) => t + p.area, 0) / total;
-  // Cell size: about opt.detail cells per main part, but the target board is capped at
-  // opt.maxBoardCells (small reference in a large target, e.g. Bremen in Niedersachsen,
+  const minPart = Math.min(...parts.map(p => p.area));
+  const tparts = (target.parts || [{ area: Infinity, rings: target.rings }]).filter(p => p.area >= minPart);
+  // Cell size: about opt.detail cells per main reference part, but no target board above
+  // opt.maxBoardCells (a small reference in a large target, e.g. Bremen in Niedersachsen,
   // would otherwise need millions of cells and one run would outlast the time budget).
-  const [ta, tb, tc, td] = bbox(target.rings);
-  opt.cell = Math.max(Math.sqrt(parts[0].area / opt.detail),
-    Math.sqrt((tc - ta) * (td - tb) / (opt.maxBoardCells || 250000)));
+  const boxArea = Math.max(1, ...tparts.map(p => { const [a, b, c, d] = bbox(p.rings); return (c - a) * (d - b); }));
+  opt.cell = Math.max(Math.sqrt(parts[0].area / opt.detail), Math.sqrt(boxArea / (opt.maxBoardCells || 250000)));
+  const countAll = (Bs, k) => Bs.reduce((n, B) => n + B.countPart(k), 0);
+  const removeAll = (Bs, k, n) => {
+    for (let i = Bs.length - 1; i >= 0 && n > 0; i--) { const c = Math.min(n, Bs[i].countPart(k)); Bs[i].removeLast(k, c); n -= c; }
+  };
   let best = null, runs = 0;
   do {
     const first = runs < 2;
-    // Every run but the very first stops at the deadline; a cut-off run is still a valid
-    // (just smaller) layout and simply loses the comparison.
-    if (runs > 0) opt = { ...opt, until: t0 + opt.budgetMs };
+    // Every run stops at the deadline; a cut-off run is still a valid (just smaller)
+    // layout. The first run gets the whole budget, so a huge ratio (thousands of copies)
+    // still shows a partial answer in time; `complete` tells the page.
+    opt = { ...opt, until: t0 + opt.budgetMs };
     const phi = first ? 0 : rnd() * 2 * Math.PI;
     const off = first ? 0 : rnd() * 2 * Math.PI / opt.rotations;
     const oris = parts.map((p, k) => makeOris(p.rings, opt, off, k));
-    const B = makeBoard(target.rings, opt.cell, phi);
+    const Bs = tparts.map(p => makeBoard(p.rings, opt.cell, phi));
     const rule = runs % 2 === 1 && opt.minConflict !== false ? 'min-conflict' : 'bottom-left';
     const bl = first ? { ...opt, rnd: null, slack: 0 } : { ...opt, rnd, slack: opt.slack ?? 0 };
-    if (rule === 'min-conflict') {
-      greedyMinConflict(B, oris[0], first ? opt : { ...opt, conflictSlack: opt.conflictSlack ?? 0.05 }, first ? null : rnd);
-    } else {
-      greedy(B, oris[0], bl);
-    }
-    // Further parts go into the gaps. If they run short, give up half of the missing main
-    // copies (the last placed, i.e. one compact area) and fill again; a few rounds suffice.
+    Bs.forEach((B, i) => {
+      if (tparts[i].area < parts[0].area) return;
+      if (rule === 'min-conflict') {
+        greedyMinConflict(B, oris[0], first ? opt : { ...opt, conflictSlack: opt.conflictSlack ?? 0.05 }, first ? null : rnd);
+      } else {
+        greedy(B, oris[0], bl);
+      }
+    });
+    // Further parts go into the gaps (any board). If they run short, give up half of the
+    // missing main copies (the last placed, i.e. one compact area) and fill again.
     for (let round = 0; round < 6 && parts.length > 1; round++) {
-      const nMain = B.countPart(0);
+      const nMain = countAll(Bs, 0);
       if (!nMain) break;
-      for (let k = 1; k < parts.length; k++) greedy(B, oris[k], { ...bl, cap: nMain });
-      const m = Math.min(...parts.map((_, k) => B.countPart(k)));
+      for (let k = 1; k < parts.length; k++) {
+        for (const B of Bs) {
+          const need = nMain - countAll(Bs, k);
+          if (need <= 0) break;
+          greedy(B, oris[k], { ...bl, cap: B.countPart(k) + need });
+        }
+      }
+      const m = Math.min(...parts.map((_, k) => countAll(Bs, k)));
       if (m === nMain) break;
-      B.removeLast(0, Math.ceil((nMain - m) / 2));
+      removeAll(Bs, 0, Math.ceil((nMain - m) / 2));
     }
-    const sets = Math.min(...parts.map((_, k) => B.countPart(k)));
-    parts.forEach((_, k) => B.removeLast(k, B.countPart(k) - sets));
+    const sets = Math.min(...parts.map((_, k) => countAll(Bs, k)));
+    parts.forEach((_, k) => removeAll(Bs, k, countAll(Bs, k) - sets));
     runs++;
+    const complete = Date.now() <= t0 + opt.budgetMs;
     if (!best || sets > best.count) {
-      const seen = parts.map(() => 0);
+      const seen = parts.map(() => 0), placed = Bs.flatMap(B => B.placed);
       best = {
-        count: sets, rule, copies: B.copies(), mirrored: B.placed.map(p => p.o.mirror),
-        part: B.placed.map(p => p.o.part), set: B.placed.map(p => seen[p.o.part]++),
+        count: sets, rule, complete, copies: Bs.flatMap(B => B.copies()), mirrored: placed.map(p => p.o.mirror),
+        part: placed.map(p => p.o.part), set: placed.map(p => seen[p.o.part]++),
       };
       report && report({ type: 'progress', best, runs, ms: Date.now() - t0 });
     }
@@ -447,7 +473,8 @@ if (typeof module !== 'undefined') {
   self.onmessage = e => {
     const { target, reference, options } = e.data;
     const toArr = rs => rs.map(r => Float64Array.from(r));
-    const t = { ...target, rings: toArr(target.rings) };
+    const t = { rings: toArr(target.parts.flatMap(p => p.rings)),
+      parts: target.parts.map(p => ({ area: p.area, rings: toArr(p.rings) })) };
     const ref = { ...reference, parts: reference.parts.map(p => ({ area: p.area, rings: toArr(p.rings) })) };
     const res = pack(t, ref, options, m => self.postMessage(m));
     self.postMessage(res);

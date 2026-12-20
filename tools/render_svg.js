@@ -2,9 +2,11 @@
 'use strict';
 const path = require('path'), fs = require('fs');
 const E = require(path.join(__dirname, '../site/engine.js'));
-const L = require(path.join(__dirname, '../site/laender.json'));
+// German Länder from the per-country data file (ids DE-xx, German names).
+const L = require(path.join(__dirname, '../site/data/DEU.json')).subs
+  .map(u => ({ ...u, code: u.id, name: u.name.de }));
 const F = rs => rs.map(r => Float64Array.from(r));
-// laender.json stores components (parts); a whole territory is all parts' rings.
+// Data files store components (parts); a whole territory is all parts' rings.
 const flat = t => t.parts.flatMap(p => p.rings);
 const asRef = t => ({ ...t, parts: t.parts.map(p => ({ area: p.area, rings: F(p.rings) })) });
 const [name, detail, ms, out] = process.argv.slice(2);
