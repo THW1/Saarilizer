@@ -26,7 +26,7 @@ area ratio on the larger Länder (e.g. Bayern: 15 copies at a ratio of 26.4).
 ```
 site/            the deployed page: index.html, engine.js (packing worker), laender.json (data)
 tools/           prep_laender.py (data build), test_engine.js (tests), render_svg.js (debug render)
-.gitlab-ci.yml   tests + GitLab Pages deployment
+.github/workflows/pages.yml   tests + GitHub Pages deployment
 ```
 
 ## Run locally
@@ -46,21 +46,13 @@ pip install shapely pyproj
 python3 tools/prep_laender.py data/ne_admin1.geojson site/laender.json
 ```
 
-## Deployment (GitLab Pages)
+## Deployment (GitHub Pages)
 
-The code lives on GitHub; GitLab builds and hosts it. `.gitlab-ci.yml` tests the engine and
-publishes `site/` as `public/` on every commit to the default branch, at
-`https://<namespace>.gitlab.io/<project>/`. All paths in the page are relative, so it works under any sub-path.
+`.github/workflows/pages.yml` runs the engine tests on every push and pull request and, on
+pushes to `main`, publishes `site/` at https://thw1.github.io/Saarilizer/. A failing test
+blocks the deployment. All paths in the page are relative, so it works under the sub-path.
 
-GitLab needs its own copy of the repo. Two ways to get it there:
-
-- **Pull mirror / "Run CI/CD for external repository"** on GitLab: simplest, but a
-  Premium/Ultimate feature on GitLab.com.
-- **Push from GitHub** (free tier): a GitHub Actions workflow pushes every commit on `main`
-  to the GitLab project, using a GitLab project access token stored as a GitHub secret.
-  Not set up yet.
-
-Make sure Pages is enabled for the GitLab project.
+One-time setting: *Settings → Pages → Build and deployment → Source: GitHub Actions*.
 
 ## Data and licences
 
