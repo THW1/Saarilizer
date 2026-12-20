@@ -31,8 +31,11 @@ Saarlands it places 68 copies against a summed area ratio of 133 (51 %), e.g. Ba
 
 Easter egg: the last entry of the country list, *Sonnensystem / Solar system*, holds the Sun,
 planets, dwarf planets and large moons as spheres (area 4πr² from the mean radius per JPL/NASA,
-Sun per IAU 2015 Resolution B3; gas giants at the 1-bar level). Ratio only, no puzzle, e.g.
-`#solar-mars` ≈ 54,394 Saarlands.
+Sun per IAU 2015 Resolution B3; gas giants at the 1-bar level). With a country or
+region as unit and up to 3,000 copies, the body is puzzled on a turning globe: the sphere is cut
+into the 20 faces of an icosahedron, each projected equal-area and packed like a map part (no
+copy crosses a face edge), e.g. `#solar-moon--deu` (59 Germanys on the Moon). Larger counts, or a
+body as unit, give the ratio only, e.g. `#solar-mars` ≈ 54,394 Saarlands.
 
 ## Layout
 
