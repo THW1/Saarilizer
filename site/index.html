@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saarilizer</title>
+<meta name="claude:search" content="Saarilizer measures German states in Saarlands: pick a state and the page puzzles as many whole Saarland outlines as fit into it, rotated and shifted, and prints the count next to the area ratio. A playful map tool in the spirit of The True Size, drawn as flat coloured shapes on a pink newspaper-style page.">
+<!-- === CONTEXT ===
+Purpose:     First version (PoC) of the Saarilizer: how many whole Saarlands fit into a German Land.
+Decisions:   Land area only, whole copies only, ratio printed beside the count; mirrored copies
+             only in an opt-in cheat mode; the 16 Länder as targets (decisions of 20 Dec 2026,
+             see design report). Drawing in the target's own LAEA plane on a canvas, no base map:
+             no tile server needed, and the picture shows exactly the geometry that was packed.
+             Only a plain #land-name hash is used as permalink: the artifact host passes nothing else.
+Related:     engine.js (Web Worker, packing), laender.json (from tools/prep_laender.py).
+Limitations: Natural Earth 1:10M boundaries (BKG VG250 not reachable from the build machine);
+             results depend on CPU speed because restarts run until the time budget ends.
+=== END CONTEXT === -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f6ebe6);--soft:light-dark(#6b5a55,#b9a7a0);--land:light-dark(#fff6f2,#2c221e);--line:light-dark(#1a1817,#f6ebe6);--teal:light-dark(#0d7680,#3fb1ba);--claret:light-dark(#990f3d,#e0567f);--card:light-dark(#fff2ed,#251c18)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:800;line-height:1.05;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:20px 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header h1{font-size:clamp(34px,6vw,52px)}
+header p{margin:6px 0 0;max-width:60ch;color:var(--soft)}
+.stage{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:24px;margin-top:20px}
+@media(max-width:760px){.stage{grid-template-columns:minmax(0,1fr)}}
+label{display:block;font-weight:600;font-size:14px;margin:14px 0 4px}
+select,button{font:inherit;font-size:16px;width:100%;min-height:44px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px}
+.check{display:flex;gap:10px;align-items:center;font-weight:400;margin-top:16px;min-height:44px}
+.check input{width:22px;height:22px;accent-color:var(--claret)}
+button{margin-top:18px;background:var(--teal);border-color:var(--teal);color:#fff;font-weight:800;cursor:pointer}
+button.stop{background:var(--claret);border-color:var(--claret)}
+:focus-visible{outline:3px solid var(--claret);outline-offset:2px}
+.result{margin-top:22px}
+.result h2{font-size:clamp(26px,3.4vw,36px)}
+.result .big{color:var(--teal)}
+.facts{margin:10px 0 0;padding:0;list-style:none;font-size:15px}
+.facts li{padding:6px 0;border-top:1px solid color-mix(in srgb,var(--ink) 18%,transparent)}
+.facts b{font-weight:800}
+.note{font-size:13px;color:var(--soft);margin-top:10px}
+.map{position:relative;background:var(--card);border-radius:12px;min-height:420px;height:min(72vh,680px)}
+.map canvas{position:absolute;inset:0;width:100%;height:100%}
+.map .tag{position:absolute;left:14px;bottom:10px;font-size:13px;color:var(--soft)}
+</style>
+<div class="wrap">
+<header>
+<h1>Saarilizer</h1>
+<p>Wie viele Saarländer passen hinein? Ganze Saarland-Kopien, verschoben und gedreht, so dicht wie es in ein paar Sekunden geht.</p>
+</header>
+<div class="stage">
+<form id="f">
+<label for="target">Bundesland</label>
+<select id="target"></select>
+<label for="rot">Drehungen</label>
+<select id="rot">
+<option value="24">alle 15° (24 Lagen)</option>
+<option value="8">alle 45° (8 Lagen)</option>
+<option value="1">nur Norden oben</option>
+</select>
+<label for="budget">Rechenzeit</label>
+<select id="budget">
+<option value="2000">2 Sekunden</option>
+<option value="5000" selected>5 Sekunden</option>
+<option value="10000">10 Sekunden</option>
+</select>
+<label class="check" for="cheat"><input type="checkbox" id="cheat"> Schummelmodus: gespiegelte Saarländer erlaubt</label>
+<button id="go" type="submit">Saarilisieren</button>
+<div class="result" id="result" aria-live="polite"></div>
+</form>
+<div class="map" id="map"><canvas id="cv" role="img" aria-label="Karte des Bundeslandes mit eingepuzzelten Saarland-Kopien"></canvas><div class="tag" id="tag"></div></div>
+</div>
+</div>
+
+<style>
+.all{margin-top:28px;background:var(--card)}
+.all h2{font-size:clamp(24px,3vw,32px)}
+.all p{color:var(--soft);margin:6px 0 14px;max-width:70ch}
+.rows{display:grid;gap:4px}
+.row{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr) 64px;gap:10px;align-items:center;font-size:15px;background:none;border:0;color:inherit;text-align:left;padding:4px 0;margin:0;min-height:32px;font-weight:400;cursor:pointer;width:100%}
+.row:hover .bar{opacity:.8}
+.bar{height:14px;background:var(--teal);border-radius:3px}
+.row .v{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+@media(max-width:600px){.row{grid-template-columns:minmax(0,120px) minmax(0,1fr) 56px;font-size:14px}}
+footer{font-size:13px;color:var(--soft)}
+footer a{color:inherit}
+</style>
+<section class="all">
+<div class="wrap">
+<h2>Alle Länder in Saarländern</h2>
+<p>Flächenverhältnis zur Landfläche des Saarlands. Das ist die Obergrenze; wie viele ganze Saarländer wirklich hineinpassen, zeigt das Puzzle oben. Klick auf ein Land startet es.</p>
+<div class="rows" id="rows"></div>
+</div>
+</section>
+<footer class="wrap">
+<p>Grenzen: <a href="https://www.naturalearthdata.com/">Natural Earth</a> 1:10 Mio., gemeinfrei; Landflächen daraus im flächentreuen Lambert-Azimutalentwurf berechnet. Die grobe Grenzlinie macht das Saarland hier 2.654 km² groß (amtlich 2.571 km²). Die Anzahl ist eine Untergrenze: eine Heuristik, kein Optimum. Jede Kopie liegt garantiert vollständig im Land und überlappt keine andere.</p>
+<p>Erste Version (Proof of Concept), Dezember 2026.</p>
+</footer>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const nf = (v, d) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const slug = n => n.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z]+/g, '-');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let L = [], ref = null, worker = null, shown = null;
+
+// Canvas cannot parse light-dark(); resolve tokens through a probe element instead.
+const probe = document.createElement('i'); probe.hidden = true; document.body.append(probe);
+function css(v) { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }
+
+function draw() {
+  const cv = $('cv'), box = $('map'), dpr = devicePixelRatio || 1;
+  const w = box.clientWidth, h = box.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  if (!shown) return;
+  const t = shown.target;
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (const r of t.rings) for (let k = 0; k < r.length; k += 2) {
+    a = Math.min(a, r[k]); c = Math.max(c, r[k]); b = Math.min(b, r[k + 1]); d = Math.max(d, r[k + 1]);
+  }
+  const pad = 24, sc = Math.min((w - 2 * pad) / (c - a), (h - 2 * pad - 20) / (d - b));
+  const ox = (w - (c - a) * sc) / 2, oy = (h - 20 - (d - b) * sc) / 2;
+  const path = rings => {
+    g.beginPath();
+    for (const r of rings) {
+      for (let k = 0; k < r.length; k += 2) {
+        const x = ox + (r[k] - a) * sc, y = oy + (d - r[k + 1]) * sc;
+        k ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.closePath();
+    }
+  };
+  path(t.rings);
+  g.fillStyle = css('--land'); g.fill('evenodd');
+  g.lineWidth = 1.5; g.strokeStyle = css('--line'); g.stroke();
+  const cols = [css('--teal'), css('--claret')];
+  (shown.copies || []).forEach((cp, i) => {
+    path(cp);
+    g.fillStyle = cols[i % 2]; g.globalAlpha = shown.mirrored && shown.mirrored[i] ? 0.55 : 0.85; g.fill();
+    g.globalAlpha = 1; g.lineWidth = 1; g.strokeStyle = css('--land'); g.stroke();
+    let sx = 0, sy = 0, n = 0;
+    for (const r of cp) for (let k = 0; k < r.length; k += 2) { sx += r[k]; sy += r[k + 1]; n++; }
+    g.fillStyle = '#fff'; g.font = `800 ${Math.max(11, Math.min(22, sc * 12))}px "Libre Franklin",sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(i + 1), ox + (sx / n - a) * sc, oy + (d - sy / n) * sc);
+  });
+  const km = 50, px = km * sc;
+  g.strokeStyle = css('--line'); g.lineWidth = 2;
+  g.beginPath(); g.moveTo(w - pad - px, h - 14); g.lineTo(w - pad, h - 14); g.stroke();
+  g.fillStyle = css('--ink'); g.font = '600 12px "Libre Franklin",sans-serif'; g.textAlign = 'right'; g.textBaseline = 'bottom';
+  g.fillText(km + ' km', w - pad, h - 18);
+}
+const ro = new ResizeObserver(draw); ro.observe($('map'));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+function showResult(t, m, running) {
+  const ratio = t.area / ref.area, n = m.best ? m.best.count : 0;
+  const word = n === 1 ? 'Saarland passt' : 'Saarländer passen';
+  const eff = ratio >= 1 ? `<li>Puzzle-Ausbeute <b>${nf(100 * n / ratio, 0)} %</b> der Obergrenze</li>` : '';
+  const check = ratio < 1 ? '' : running ? `<li>Suche läuft … ${m.runs} Durchläufe</li>`
+    : m.stopped ? `<li>Angehalten nach ${m.runs} Durchläufen</li>`
+    : `<li>${m.bad === 0 ? 'Geprüft: keine Überlappung, alle Kopien ganz im Land' : `Warnung: ${m.bad} Eckpunkte außerhalb`} · ${m.runs} Durchläufe in ${nf(m.ms / 1000, 1)} s</li>`;
+  const mir = m.best && m.best.mirrored.some(Boolean) ? `<li>${m.best.mirrored.filter(Boolean).length} davon gespiegelt (blasser)</li>` : '';
+  $('result').innerHTML = `<h2>${esc(t.name)}: <span class="big">${n}</span> ${word} hinein</h2>
+<ul class="facts"><li>Flächenverhältnis <b>${nf(ratio, 2)}</b> (Landfläche ${nf(t.area, 0)} km² ÷ ${nf(ref.area, 0)} km²)</li>${eff}${mir}${check}</ul>
+${ratio < 1 ? '<p class="note">Kleiner als das Saarland: hier passt kein ganzes Saarland hinein.</p>' : ''}`;
+  $('tag').textContent = `${t.name}, Norden oben`;
+}
+
+function run() {
+  const t = L.find(x => x.code === $('target').value);
+  if (!t) return;
+  if (worker) worker.terminate();
+  shown = { target: t, copies: [], mirrored: [] };
+  draw();
+  if (location.hash !== '#' + slug(t.name)) history.replaceState(null, '', '#' + slug(t.name));
+  showResult(t, { runs: 0 }, true);
+  if (t.area < ref.area) { showResult(t, { runs: 0, ms: 0, bad: 0, best: { count: 0, mirrored: [] } }, false); return; }
+  worker = new Worker('engine.js');
+  $('go').textContent = 'Stopp'; $('go').classList.add('stop');
+  let last = null;
+  const finish = () => { $('go').textContent = 'Saarilisieren'; $('go').classList.remove('stop'); worker = null; };
+  worker.onmessage = e => {
+    const m = e.data;
+    last = m;
+    shown = { target: t, copies: m.best.copies, mirrored: m.best.mirrored };
+    draw();
+    showResult(t, m, m.type !== 'done');
+    if (m.type === 'done') { worker.terminate(); finish(); }
+  };
+  worker.onerror = () => { $('result').innerHTML = '<p class="note">Die Berechnung ist fehlgeschlagen. Bitte neu laden.</p>'; finish(); };
+  $('go').onclick = ev => {
+    if (!worker) return;
+    ev.preventDefault(); worker.terminate(); finish();
+    if (last) showResult(t, { ...last, stopped: true }, false);
+  };
+  worker.postMessage({ target: t, reference: ref, options: {
+    rotations: +$('rot').value, mirror: $('cheat').checked, budgetMs: +$('budget').value, detail: 3000, seed: 1 } });
+}
+
+function rows() {
+  const list = L.filter(t => t !== ref).sort((p, q) => q.area - p.area);
+  const max = list[0].area / ref.area;
+  $('rows').innerHTML = list.map(t => `<button type="button" class="row" data-code="${esc(t.code)}"><span>${esc(t.name)}</span><span class="bar" style="width:${(100 * t.area / ref.area / max).toFixed(1)}%"></span><span class="v">${nf(t.area / ref.area, 2)}</span></button>`).join('');
+  $('rows').onclick = e => {
+    const b = e.target.closest('.row'); if (!b) return;
+    $('target').value = b.dataset.code; scrollTo({ top: 0, behavior: 'smooth' }); run();
+  };
+}
+
+function fromHash() {
+  const h = location.hash.slice(1);
+  const t = L.find(x => slug(x.name) === h);
+  if (t) $('target').value = t.code;
+}
+
+$('f').addEventListener('submit', e => { e.preventDefault(); if (!worker) run(); });
+addEventListener('hashchange', () => { fromHash(); run(); });
+
+fetch('laender.json').then(r => r.json()).then(data => {
+  L = data; ref = L.find(t => t.code === 'DE-SL');
+  $('target').innerHTML = L.filter(t => t !== ref).map(t => `<option value="${esc(t.code)}">${esc(t.name)}</option>`).join('');
+  $('target').value = 'DE-BY';
+  fromHash(); rows(); run();
+}).catch(() => { $('result').innerHTML = '<p class="note">Die Grenzdaten konnten nicht geladen werden.</p>'; });
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
