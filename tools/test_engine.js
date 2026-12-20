@@ -5,8 +5,8 @@
 // Decisions:   Overlap is measured by rasterising each copy at 1/4 of the packing cell
 //              size (cell centres) and counting cells hit twice or lying outside the target;
 //              independent of the engine's own supercover logic.
-// Related:     site/engine.js, site/laender.json; run by .github/workflows/pages.yml and
-//              .gitlab-ci.yml before every deployment (non-zero exit blocks the deploy).
+// Related:     site/engine.js, site/laender.json; run by .github/workflows/pages.yml
+//              before every deployment (non-zero exit blocks the deploy).
 // Usage:       node tools/test_engine.js [Land]   (SAARI_BUDGET_MS sets the time per Land)
 // === END CONTEXT ===
 'use strict';
