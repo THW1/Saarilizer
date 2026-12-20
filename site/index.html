@@ -143,6 +143,7 @@ const $ = id => document.getElementById(id);
 // Build id, replaced by the deploy workflow with the commit hash. Appended to the worker
 // and data URLs so a browser never combines a new page with a cached old engine.js
 // (GitHub Pages serves files with a 10-minute cache).
+// CTX: Depends: .github/workflows/pages.yml (its sed step replaces the literal placeholder).
 const BUILD = '__BUILD__';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -325,6 +326,10 @@ const fromPlane = (x, y, F, R) => {
   const th = 2 * Math.asin(Math.min(1, rho / (2 * R))), dir = vnorm(vadd(vmul(F.e, x), vmul(F.n, y)));
   return vadd(vmul(F.c, Math.cos(th)), vmul(dir, Math.sin(th)));
 };
+// CTX: Turns a body into 20 face parts for the engine.
+// Used-by: site/index.html::run, site/index.html::globeCopies3d
+// Invariant: face order = target.parts order = engine best.board values.
+// Rejected: one projection for the whole sphere — rim distortion makes rigid copies meaningless.
 function sphereParts(R) {
   const faces = [], parts = [], n = 24;
   for (const f of ICO_F) {
@@ -648,6 +653,8 @@ function applyLang() {
   }
 }
 
+// CTX: Permalink parser. Invariant: older shared links (#bayern--hamburg, German Land slugs)
+// keep resolving. Depends: site/index.html::writeHash (writes the current id format).
 // Resolves an id from the hash: country (deu), region (de-by), or an old German Land slug (bayern).
 function resolve(id) {
   if (!id) return null;
