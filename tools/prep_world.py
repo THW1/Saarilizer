@@ -99,8 +99,12 @@ def main(a0, a1, outdir):
             ua, up = planar(shape(g["geometry"]))
             if not up:
                 continue
-            u = {"id": uid, "name": NAME_FIX.get(uid) or names(q, "name_de", "name_en", "name"),
-                 "area": ua, "parts": up}
+            nmz = NAME_FIX.get(uid) or names(q, "name_de", "name_en", "name")
+            # Natural Earth sometimes gives a region the country's name (DK-84 Hovedstaden
+            # has name_en "Denmark"); fall back to the local name then.
+            cn = names(p, "NAME_DE", "NAME_EN", "NAME")
+            nmz = {k: (q.get("name") if v == cn[k] and q.get("name") else v) for k, v in nmz.items()}
+            u = {"id": uid, "name": nmz, "area": ua, "parts": up}
             if uid in OFFICIAL_DE:
                 u["official"] = OFFICIAL_DE[uid]
             units.append(u)
