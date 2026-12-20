@@ -5,17 +5,19 @@
 // Decisions:   Overlap is measured by rasterising each copy at 1/4 of the packing cell
 //              size (cell centres) and counting cells hit twice or lying outside the target;
 //              independent of the engine's own supercover logic.
-// Related:     site/engine.js, site/laender.json; run by .github/workflows/pages.yml
+// Related:     site/engine.js, site/data/DEU.json; run by .github/workflows/pages.yml
 //              before every deployment (non-zero exit blocks the deploy).
 // Usage:       node tools/test_engine.js [Land]   (SAARI_BUDGET_MS sets the time per Land)
 // === END CONTEXT ===
 'use strict';
 const path = require('path');
 const E = require(path.join(__dirname, '../site/engine.js'));
-const L = require(path.join(__dirname, '../site/laender.json'));
+// German Länder from the per-country data file (ids DE-xx, German names).
+const L = require(path.join(__dirname, '../site/data/DEU.json')).subs
+  .map(u => ({ ...u, code: u.id, name: u.name.de }));
 
 const F = rs => rs.map(r => Float64Array.from(r));
-// laender.json stores components (parts); a whole territory is all parts' rings.
+// Data files store components (parts); a whole territory is all parts' rings.
 const flat = t => t.parts.flatMap(p => p.rings);
 const asRef = t => ({ ...t, parts: t.parts.map(p => ({ area: p.area, rings: F(p.rings) })) });
 function overlapCheck(target, copies, s) {
@@ -79,4 +81,18 @@ for (const [tn, rn] of [['Niedersachsen', 'Bremen'], ['Brandenburg', 'Berlin'], 
     if (!complete) fail(`${rn} in ${tn}: incomplete copy sets ${JSON.stringify(perPart)}`);
     console.log(`${(rn + ' in ' + tn).padEnd(40)} ${partsPolicy.padEnd(5)} ratio ${(t.area / rf.area).toFixed(2).padStart(6)}  fit ${String(res.best.count).padStart(3)}  parts ${res.parts}  overlap ${ov.twiceKm2.toFixed(2)}  outside ${ov.outsideKm2.toFixed(2)}`);
   }
+}
+
+// International: countries and foreign regions (whole countries as multi-part territories).
+const C = id => require(path.join(__dirname, `../site/data/${id}.json`));
+const unit = (cid, uid) => { const c = C(cid); return uid ? c.subs.find(u => u.id === uid) : c; };
+for (const [tg0, rf0, label] of [[unit('FRA'), unit('DEU', 'DE-SL'), 'Saarland in France'],
+                                 [unit('DEU'), unit('LUX'), 'Luxembourg in Germany'],
+                                 [unit('USA', 'US-TX'), unit('DEU'), 'Germany in Texas'],
+                                 [unit('RUS'), unit('DEU'), 'Germany in Russia']]) {
+  const tg = { rings: F(flat(tg0)), parts: asRef(tg0).parts };
+  const res = E.pack(tg, asRef(rf0), { rotations: 24, detail: 3000, budgetMs: Math.max(budgetMs, 1500), seed: 1 });
+  const ov = overlapCheck(tg, res.best.copies, res.cell / 4);
+  if (res.bad || ov.twiceKm2 > 0 || ov.outsideKm2 > 0) fail(`${label}: overlap or outside`);
+  console.log(`${label.padEnd(40)} ratio ${(tg0.area / rf0.area).toFixed(2).padStart(7)}  fit ${String(res.best.count).padStart(4)}  complete ${res.best.complete}  cell ${res.cell.toFixed(2)} km  overlap ${ov.twiceKm2.toFixed(2)}  outside ${ov.outsideKm2.toFixed(2)}`);
 }

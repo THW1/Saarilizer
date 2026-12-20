@@ -1,18 +1,20 @@
 # Saarilizer
 
-How many Saarlands fit into a German Land? The Saarilizer fits as many **whole** copies of
-a reference Land (default: the Saarland) as it can into a target Land, moved and rotated, and
-prints the count next to the plain area ratio. German and English UI. A playful tool in the spirit of [The True Size](https://thetruesize.com/).
+How many Saarlands fit into France? The Saarilizer fits as many **whole** copies of a
+reference territory (default: the German Saarland) as it can into a target territory, moved
+and rotated, and prints the count next to the plain area ratio. Countries and their
+first-level regions worldwide; German and English UI. A playful tool in the spirit of [The True Size](https://thetruesize.com/).
 
-Status: 16 German Länder as targets and as references.
+Status: all countries and first-level regions in Natural Earth (about 250 countries).
 
 ## How it works
 
-- **Geometry**: every Land is projected into its own Lambert azimuthal equal-area plane
-  (centred on the Land), so areas are exact and shapes are faithful.
+- **Geometry**: every territory is projected into its own Lambert azimuthal equal-area plane
+  (centred on its main part), so areas are exact. Very large countries are distorted towards
+  their edges. Multi-part targets (France with its overseas départements) are packed part by part.
 - **Ratio**: land area of the target ÷ land area of the reference, from the same geometry
-  that is packed. This is the upper limit. Optionally *with water*: official total areas
-  (Statistikportal 2023) instead; this changes the ratio only, packing stays on land.
+  that is packed. This is the upper limit. For German Länder optionally *with water*:
+  official total areas (Statistikportal 2023); this changes the ratio only.
 - **Multi-part references** (Bremen with Bremerhaven, islands): either every part is placed
   freely and a copy counts once all its parts are placed, or only the main part is used.
   Parts below 0.5 % of the area are left out.
@@ -30,8 +32,9 @@ Saarlands it places 68 copies against a summed area ratio of 133 (51 %), e.g. Ba
 ## Layout
 
 ```
-site/            the deployed page: index.html, engine.js (packing worker), laender.json (data)
-tools/           prep_laender.py (data build), test_engine.js (tests), bench.js (packing quality),
+site/            the deployed page: index.html, engine.js (packing worker),
+                 data/index.json + data/<ISO3>.json (one file per country with its regions)
+tools/           prep_world.py (data build), test_engine.js (tests), bench.js (packing quality),
                  render_svg.js (debug render)
 .github/workflows/pages.yml   tests + GitHub Pages deployment
 ```
@@ -44,15 +47,17 @@ node tools/test_engine.js               # all Länder, 3 s each; SAARI_BUDGET_MS
 node tools/render_svg.js Bayern 3000 3000 bayern.svg   # debug picture of one result
 ```
 
-Permalinks: `#bayern` (Saarland as reference) or `#bayern--hamburg` (target--reference).
+Permalinks: `#<target>--<unit>` with lowercase ids, e.g. `#fra`, `#us-tx--deu`, `#de-by--de-hh`
+(Saarland is the default unit). Older German links like `#bayern--hamburg` still work.
 
 ## Rebuild the data
 
 ```sh
 mkdir -p data
+curl -o data/ne_admin0.geojson https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson
 curl -o data/ne_admin1.geojson https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson
 pip install shapely pyproj
-python3 tools/prep_laender.py data/ne_admin1.geojson site/laender.json
+python3 tools/prep_world.py data/ne_admin0.geojson data/ne_admin1.geojson site/data
 ```
 
 ## Deployment (GitHub Pages)
@@ -66,14 +71,15 @@ One-time setting: *Settings → Pages → Build and deployment → Source: GitHu
 ## Data and licences
 
 - Code: MIT (see `LICENSE`).
-- Boundaries: [Natural Earth](https://www.naturalearthdata.com/) 1:10M admin-1, public domain.
-  At this scale the Saarland measures 2,654 km² (official: 2,571 km²) and Hamburg lacks Neuwerk.
-  The design aims at BKG VG250 (dl-de/by-2-0) once the data pipeline can reach it.
+- Boundaries: [Natural Earth](https://www.naturalearthdata.com/) 1:10M admin-0 and admin-1,
+  public domain. They imply no position on disputed areas. At this scale the Saarland measures
+  2,654 km² (official: 2,572 km²) and Hamburg lacks Neuwerk.
+- Official total areas of the German Länder: Statistikportal des Bundes und der Länder, 2023.
 
 ## Roadmap
 
 1. M0/M1 – Länder data, ratio, raster packer (this version)
 2. M2 – better packing: min-conflict rule added (done; small gain, see benchmark)
 3. M3 – any Land as reference, multi-part references, optional water ratio, English UI (done)
-4. M4 – international states, territories and sub-entities
+4. M4 – countries and first-level regions worldwide (done)
 5. M5 – image export, mobile polish
