@@ -1,0 +1,26 @@
+# === CONTEXT ===
+# Purpose:     Test the packing engine, then publish site/ as GitLab Pages.
+# Decisions:   The repo lives on GitHub; GitLab builds it from a pull mirror of this repo
+#              (see README, "Deployment"). No build step: site/ is served as is, copied to
+#              public/ because GitLab Pages publishes the public/ artifact.
+#              Tests run with a short time budget (500 ms per Land) to keep CI fast; they
+#              check correctness (no overlap, nothing outside the Land), not packing quality.
+# Constraints: GitLab Pages must be enabled for the project; Node 22 image from Docker Hub.
+# === END CONTEXT ===
+stages: [test, deploy]
+
+test:
+  stage: test
+  image: node:22-alpine
+  script:
+    - SAARI_BUDGET_MS=500 node tools/test_engine.js
+
+pages:
+  stage: deploy
+  image: alpine:3.20
+  script:
+    - cp -r site public
+  artifacts:
+    paths: [public]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
