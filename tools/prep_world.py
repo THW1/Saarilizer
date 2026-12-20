@@ -73,11 +73,19 @@ def planar(geom):
     parts.sort(key=lambda x: -x["area"])
     return round(area, 3), parts
 
+# Territories below this land area are left out: at 1:10M they are crude boxes (Natural
+# Earth gives Vatican City 0.012 km² instead of about 0.44 km²) and give absurd ratios.
+MIN_AREA_KM2 = 5.0
+
 def names(p, de, en, fallback):
     return {"de": p.get(de) or p.get(fallback), "en": p.get(en) or p.get(fallback)}
 
 def main(a0, a1, outdir):
     os.makedirs(outdir, exist_ok=True)
+    # Start clean: a territory dropped from the data must not leave a stale file behind.
+    for fn in os.listdir(outdir):
+        if fn.endswith(".json"):
+            os.remove(os.path.join(outdir, fn))
     subs = {}
     for f in json.load(open(a1, encoding="utf-8"))["features"]:
         p = f["properties"]
@@ -87,7 +95,7 @@ def main(a0, a1, outdir):
         p = f["properties"]
         cid = p["ADM0_A3"]
         area, parts = planar(shape(f["geometry"]))
-        if not parts:
+        if not parts or area < MIN_AREA_KM2:
             continue
         units = []
         feats = subs.get(cid, [])
@@ -97,8 +105,8 @@ def main(a0, a1, outdir):
             iso = q.get("iso_3166_2")
             uid = iso if iso and isos.count(iso) == 1 and not iso.endswith("~") else q["adm1_code"]
             ua, up = planar(shape(g["geometry"]))
-            if not up:
-                continue
+            if not up or ua < MIN_AREA_KM2 or not (q.get("name") or q.get("name_en")):
+                continue  # tiny, or an unnamed Natural Earth placeholder (ids like "RUS+99?")
             nmz = NAME_FIX.get(uid) or names(q, "name_de", "name_en", "name")
             # Natural Earth sometimes gives a region the country's name (DK-84 Hovedstaden
             # has name_en "Denmark"); fall back to the local name then.

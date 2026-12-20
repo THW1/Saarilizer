@@ -17,12 +17,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   test:
@@ -32,6 +26,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - run: node tools/test_data.js
       - run: node tools/test_engine.js
         env:
           SAARI_BUDGET_MS: 500
@@ -40,6 +35,14 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
+    # Deploy rights and the deploy queue apply to this job only, not to PR test runs.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}

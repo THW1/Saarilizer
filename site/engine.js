@@ -101,7 +101,10 @@ function traverse(x0, y0, x1, y1, mark) {
   let tx = dx ? (sx > 0 ? i + 1 - x0 : x0 - i) * tdx : Infinity;
   let ty = dy ? (sy > 0 ? j + 1 - y0 : y0 - j) * tdy : Infinity;
   mark(i, j);
-  for (let guard = 0; (i !== iE || j !== jE) && guard < 100000; guard++) {
+  // Exactly |iE-i| + |jE-j| unit steps reach the end cell (a corner step counts as two);
+  // the bound only stops runaway float drift and can never cut a real walk short.
+  const steps = Math.abs(iE - i) + Math.abs(jE - j) + 2;
+  for (let guard = 0; (i !== iE || j !== jE) && guard < steps; guard++) {
     if (tx < ty) { i += sx; tx += tdx; }
     else if (ty < tx) { j += sy; ty += tdy; }
     else { mark(i + sx, j); mark(i, j + sy); i += sx; j += sy; tx += tdx; ty += tdy; }
@@ -198,7 +201,7 @@ function makeBoard(targetRings, s, phi) {
       rebuildRow(j);
     }
   };
-  const B = { W, H, placed: [] };
+  const B = { W, H, placed: [], counts: [] };
   B.fits = (o, gx, gy) => {
     const R = o.runs;
     for (let k = 0; k < R.length; k += 3) {
@@ -215,15 +218,18 @@ function makeBoard(targetRings, s, phi) {
     }
     return c2 / Hl.length;
   };
-  B.place = (o, gx, gy) => { mark(o, gx, gy, 1); B.placed.push({ o, gx, gy }); };
-  B.countPart = part => B.placed.reduce((n, p) => n + (p.o.part === part), 0);
+  B.place = (o, gx, gy) => {
+    mark(o, gx, gy, 1); B.placed.push({ o, gx, gy });
+    B.counts[o.part] = (B.counts[o.part] || 0) + 1;
+  };
+  B.countPart = part => B.counts[part] || 0;
   // Removes the last n placed copies of one part. Their cells were free in the base
   // raster (fits() demands it), so clearing them restores the base state exactly.
   B.removeLast = (part, n) => {
     for (let k = B.placed.length - 1; k >= 0 && n > 0; k--) {
       const p = B.placed[k];
       if (p.o.part !== part) continue;
-      mark(p.o, p.gx, p.gy, 0); B.placed.splice(k, 1); n--;
+      mark(p.o, p.gx, p.gy, 0); B.placed.splice(k, 1); B.counts[part]--; n--;
     }
   };
   // Placed copies as rings in the target's original frame (rotated back by -phi).
@@ -392,7 +398,8 @@ function validate(targetRings, copies) {
 // Multi-part targets (M4): every target component big enough for some reference part
 // gets its own board, so far-apart parts (France with its overseas départements) do not
 // blow up one bounding box. Each improvement is reported.
-function pack(target, reference, opt, report) {
+function pack(target, reference, opt0, report) {
+  let opt = { ...opt0 };  // never write into the caller's options
   const t0 = Date.now();
   const rnd = mulberry32(opt.seed || 1);
   const all = reference.parts || [{ area: reference.area, rings: reference.rings }];
