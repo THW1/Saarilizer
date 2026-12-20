@@ -366,12 +366,15 @@ function pointIn(rings, x, y) {
 // The guarantee itself comes from the raster construction; this check only catches bugs.
 // On huge inputs (thousands of copies in Russia) every stride-th vertex is checked so the
 // check stays under ~3e7 point-edge tests.
-function validate(targetRings, copies) {
-  const tv = targetRings.reduce((n, r) => n + r.length / 2, 0);
+// ringsOf(i) gives the target rings copy i must lie in (its own target part: parts may sit in
+// different planes, e.g. the globe faces of the solar-system egg).
+function validate(ringsOf, copies) {
+  if (Array.isArray(ringsOf)) { const all = ringsOf; ringsOf = () => all; }
+  const tv = Math.max(...copies.map((_, i) => ringsOf(i).reduce((n, r) => n + r.length / 2, 0)), 1);
   const cv = copies.reduce((n, cp) => n + cp.reduce((m, r) => m + r.length / 2, 0), 0);
   const stride = Math.max(1, Math.ceil(cv * tv / 3e7));
   let bad = 0, i = 0;
-  for (const cp of copies) for (const r of cp) for (let k = 0; k < r.length; k += 2) {
+  copies.forEach((cp, ci) => { const targetRings = ringsOf(ci); for (const r of cp) for (let k = 0; k < r.length; k += 2) {
     if (i++ % stride) continue;
     if (!pointIn(targetRings, r[k], r[k + 1])) {
       let ok = false;
@@ -380,7 +383,7 @@ function validate(targetRings, copies) {
       }
       if (!ok) bad++;
     }
-  }
+  } });
   return bad;
 }
 
@@ -408,7 +411,9 @@ function pack(target, reference, opt0, report) {
   if (opt.partsPolicy === 'main') parts = parts.slice(0, 1);
   const usedShare = parts.reduce((t, p) => t + p.area, 0) / total;
   const minPart = Math.min(...parts.map(p => p.area));
-  const tparts = (target.parts || [{ area: Infinity, rings: target.rings }]).filter(p => p.area >= minPart);
+  const allT = target.parts || [{ area: Infinity, rings: target.rings }];
+  const tidx = allT.map((p, i) => i).filter(i => allT[i].area >= minPart);
+  const tparts = tidx.map(i => allT[i]);
   // Cell size: about opt.detail cells per main reference part, but no target board above
   // opt.maxBoardCells (a small reference in a large target, e.g. Bremen in Niedersachsen,
   // would otherwise need millions of cells and one run would outlast the time budget).
@@ -464,12 +469,15 @@ function pack(target, reference, opt0, report) {
       best = {
         count: sets, rule, complete, copies: Bs.flatMap(B => B.copies()), mirrored: placed.map(p => p.o.mirror),
         part: placed.map(p => p.o.part), set: placed.map(p => seen[p.o.part]++),
+        // Index into target.parts (after the size filter is undone below) per copy, so the
+        // page can map copies back, e.g. onto the sphere faces of the solar-system egg.
+        board: Bs.flatMap((B, i) => B.placed.map(() => tidx[i])),
       };
       report && report({ type: 'progress', best, runs, ms: Date.now() - t0 });
     }
     if (opt.maxRuns && runs >= opt.maxRuns) break;
   } while (Date.now() - t0 < opt.budgetMs);
-  const bad = validate(target.rings, best.copies);
+  const bad = validate(i => allT[best.board[i]].rings, best.copies);
   return { type: 'done', best, runs, ms: Date.now() - t0, bad, cell: opt.cell,
     parts: parts.length, usedShare };
 }

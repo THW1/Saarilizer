@@ -181,6 +181,8 @@ const T = {
     gasNote: 'Gasplaneten und die Sonne haben keine feste Oberfläche: gezählt wird an der 1-bar-Druckhöhe bzw. an der Photosphäre.',
     earthNote: 'Die Erdoberfläche schließt die Ozeane ein; Landfläche allein ist etwa so groß wie die ganze Marsoberfläche.',
     allTitleSol: r => `Himmelskörper in ${r === 'Saarland' ? 'Saarländern' : 'Einheiten ' + r}`,
+    globeNote: 'Osterei: gepuzzelt auf den 20 Dreiecksflächen eines Ikosaeders (je flächentreu projiziert); über die Kanten hinweg liegt keine Kopie. Ziehen dreht die Kugel.',
+    tooMany: n => `Mehr als ${n} Kopien: hier gibt es nur das Verhältnis, kein Puzzle.`,
     tag: t => `${t}, Norden oben`, map: (t, r) => `Karte von ${t} mit eingepuzzelten Kopien von ${r}`,
     allTitle: (c, r) => `Regionen von ${c} in ${r === 'Saarland' ? 'Saarländern' : 'Einheiten ' + r}`,
     allText: w => `Flächenverhältnis (${w ? 'amtliche Gesamtfläche mit Wasser' : 'Landfläche'}). Das ist die Obergrenze; wie viele ganze Kopien wirklich hineinpassen, zeigt das Puzzle oben. Klick auf eine Region startet sie.`,
@@ -222,6 +224,8 @@ const T = {
     gasNote: 'Gas giants and the Sun have no solid surface: the 1-bar pressure level or the photosphere is used.',
     earthNote: "Earth's surface includes the oceans; its land area alone is about the size of the whole surface of Mars.",
     allTitleSol: r => `Celestial bodies in units of ${r}`,
+    globeNote: 'Easter egg: puzzled on the 20 triangular faces of an icosahedron (each projected equal-area); no copy crosses a face edge. Drag to turn the globe.',
+    tooMany: n => `More than ${n} copies: ratio only here, no puzzle.`,
     tag: t => `${t}, north up`, map: (t, r) => `Map of ${t} with copies of ${r} puzzled in`,
     allTitle: (c, r) => `Regions of ${c} in units of ${r}`,
     allText: w => `Area ratio (${w ? 'official total area incl. water' : 'land area'}). This is the upper limit; the puzzle above shows how many whole copies really fit. Click a region to run it.`,
@@ -281,6 +285,144 @@ function viewBox(tg) {
 }
 const inBox = (rings, B) => { const q = bboxOf(rings); return q[0] >= B[0] - 1 && q[2] <= B[2] + 1 && q[1] >= B[1] - 1 && q[3] <= B[3] + 1; };
 
+// --- Solar-system globe (easter egg, step 2) -----------------------------------------
+// A sphere is cut into the 20 faces of an icosahedron; each face is projected with its own
+// Lambert azimuthal equal-area plane, so each face is an ordinary "target part" for the
+// engine (exact area, little distortion within a face). Copies never cross face seams.
+// Drawn as an orthographic globe that turns slowly and can be dragged.
+const GOLD = (1 + Math.sqrt(5)) / 2;
+const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vadd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vmul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const vnorm = a => vmul(a, 1 / Math.hypot(a[0], a[1], a[2]));
+const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const ICO_V = [[-1, GOLD, 0], [1, GOLD, 0], [-1, -GOLD, 0], [1, -GOLD, 0], [0, -1, GOLD], [0, 1, GOLD],
+  [0, -1, -GOLD], [0, 1, -GOLD], [GOLD, 0, -1], [GOLD, 0, 1], [-GOLD, 0, -1], [-GOLD, 0, 1]].map(vnorm);
+const ICO_F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2],
+  [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10],
+  [8, 6, 7], [9, 8, 1]];
+const slerp = (a, b, t) => {
+  const w = Math.acos(Math.min(1, vdot(a, b)));
+  return vadd(vmul(a, Math.sin((1 - t) * w) / Math.sin(w)), vmul(b, Math.sin(t * w) / Math.sin(w)));
+};
+// Face frame: centre c, east e, north n (north = Earth-style z axis projected into the face).
+function faceFrame(f) {
+  const c = vnorm(ICO_V[f[0]].map((v, k) => v + ICO_V[f[1]][k] + ICO_V[f[2]][k]));
+  let n = vadd([0, 0, 1], vmul(c, -c[2]));
+  if (Math.hypot(...n) < 1e-6) n = vadd([0, 1, 0], vmul(c, -c[1]));
+  n = vnorm(n);
+  return { c, n, e: vcross(n, c) };
+}
+const toPlane = (p, F, R) => {
+  const cz = Math.max(-1, Math.min(1, vdot(p, F.c))), d = vadd(p, vmul(F.c, -cz)), L = Math.hypot(...d);
+  if (L < 1e-12) return [0, 0];
+  const rho = 2 * R * Math.sin(Math.acos(cz) / 2);
+  return [rho * vdot(d, F.e) / L, rho * vdot(d, F.n) / L];
+};
+const fromPlane = (x, y, F, R) => {
+  const rho = Math.hypot(x, y);
+  if (rho < 1e-12) return F.c;
+  const th = 2 * Math.asin(Math.min(1, rho / (2 * R))), dir = vnorm(vadd(vmul(F.e, x), vmul(F.n, y)));
+  return vadd(vmul(F.c, Math.cos(th)), vmul(dir, Math.sin(th)));
+};
+function sphereParts(R) {
+  const faces = [], parts = [], n = 24;
+  for (const f of ICO_F) {
+    const F = faceFrame(f), ring = [];
+    for (let k = 0; k < 3; k++) {
+      const a = ICO_V[f[k]], b = ICO_V[f[(k + 1) % 3]];
+      for (let i = 0; i < n; i++) { const [x, y] = toPlane(slerp(a, b, i / n), F, R); ring.push(x, y); }
+    }
+    faces.push(F);
+    parts.push({ area: 4 * Math.PI * R * R / 20, rings: [ring] });
+  }
+  return { faces, parts };
+}
+// Copies as 3D unit vectors, computed once per result; frames only rotate them.
+function globeCopies3d() {
+  const G = shown.globe, B = shown.best;
+  if (!B) return [];
+  if (G.cacheFor === B) return G.cache;
+  G.cache = B.copies.map((cp, i) => cp.map(r => {
+    const out = [];
+    for (let k = 0; k < r.length; k += 2) out.push(fromPlane(r[k], r[k + 1], G.faces[B.board[i]], G.R));
+    return out;
+  }));
+  G.cacheFor = B;
+  return G.cache;
+}
+const view = { yaw: 0.6, tilt: 0.35, drag: null };
+const rot = p => {
+  const ca = Math.cos(view.yaw), sa = Math.sin(view.yaw), cb = Math.cos(view.tilt), sb = Math.sin(view.tilt);
+  const x = p[0] * ca - p[1] * sa, y = p[0] * sa + p[1] * ca, z = p[2];
+  return [x * cb + z * sb, y, -x * sb + z * cb];   // viewer on +x, screen = (y, z)
+};
+function drawGlobe(g, w, h) {
+  const R = Math.min(w, h) * 0.42, cx = w / 2, cy = h / 2;
+  g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI);
+  g.fillStyle = css('--land'); g.fill();
+  const scr = q => {  // points behind the limb are pulled onto it
+    if (q[0] >= 0) return [cx + R * q[1], cy - R * q[2]];
+    const l = Math.hypot(q[1], q[2]) || 1;
+    return [cx + R * q[1] / l, cy - R * q[2] / l];
+  };
+  // Face seams, faint.
+  g.strokeStyle = css('--soft'); g.globalAlpha = 0.35; g.lineWidth = 1;
+  const seen = new Set();
+  for (const f of ICO_F) for (let k = 0; k < 3; k++) {
+    const a = f[k], b = f[(k + 1) % 3], key = Math.min(a, b) + '-' + Math.max(a, b);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    g.beginPath();
+    let pen = false;
+    for (let i = 0; i <= 16; i++) {
+      const q = rot(slerp(ICO_V[a], ICO_V[b], i / 16));
+      if (q[0] < 0) { pen = false; continue; }
+      const [X, Y] = scr(q);
+      pen ? g.lineTo(X, Y) : g.moveTo(X, Y); pen = true;
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  const B = shown.best, cols = [css('--teal'), css('--claret')];
+  globeCopies3d().forEach((cp, i) => {
+    const rr = cp.map(r => r.map(rot));
+    let vis = 0, tot = 0;
+    for (const r of rr) for (const q of r) { tot++; if (q[0] > 0) vis++; }
+    if (vis < tot / 2) return;   // mostly on the far side
+    g.beginPath();
+    for (const r of rr) r.forEach((q, k) => { const [X, Y] = scr(q); k ? g.lineTo(X, Y) : g.moveTo(X, Y); });
+    g.closePath();
+    g.fillStyle = cols[B.set[i] % 2]; g.globalAlpha = B.mirrored[i] ? 0.55 : 0.85; g.fill();
+    g.globalAlpha = 1; g.lineWidth = 0.8; g.strokeStyle = css('--land'); g.stroke();
+  });
+  g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI);
+  g.lineWidth = 1.5; g.strokeStyle = css('--line'); g.stroke();
+}
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let lastT = 0;
+function spin(t) {
+  if (shown && shown.globe && !view.drag && !reduceMotion.matches && !document.hidden) {
+    view.yaw += Math.min(0.05, (t - lastT) / 1000) * 0.12;
+    draw();
+  }
+  lastT = t;
+  requestAnimationFrame(spin);
+}
+requestAnimationFrame(spin);
+$('cv').addEventListener('pointerdown', e => {
+  if (!shown || !shown.globe) return;
+  view.drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, tilt: view.tilt };
+  $('cv').setPointerCapture(e.pointerId);
+});
+$('cv').addEventListener('pointermove', e => {
+  if (!view.drag) return;
+  view.yaw = view.drag.yaw + (e.clientX - view.drag.x) / 150;
+  view.tilt = Math.max(-1.4, Math.min(1.4, view.drag.tilt + (e.clientY - view.drag.y) / 150));
+  draw();
+});
+for (const ev of ['pointerup', 'pointercancel']) $('cv').addEventListener(ev, () => { view.drag = null; });
+
 function draw() {
   const cv = $('cv'), box = $('map'), dpr = devicePixelRatio || 1;
   const w = box.clientWidth, h = box.clientHeight;
@@ -289,6 +431,7 @@ function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
   if (!shown) return;
+  if (shown.globe) { drawGlobe(g, w, h); return; }
   if (!shown.view) {  // easter egg: a plain sphere, sized to the panel
     const R = Math.min(w, h) * 0.38;
     g.beginPath(); g.arc(w / 2, h / 2, R, 0, 2 * Math.PI);
@@ -336,6 +479,7 @@ const ro = new ResizeObserver(draw); ro.observe($('map'));
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
 new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
+const GLOBE_MAX = 3000;  // copies; above this a body gets the ratio only
 const waterOk = (tg, rf) => tg.official && rf.official;
 const useWater = (tg, rf) => $('water').checked && waterOk(tg, rf);
 const ratioOf = (tg, rf) => useWater(tg, rf) ? tg.official / rf.official : tg.area / rf.area;
@@ -343,6 +487,7 @@ const ratioOf = (tg, rf) => useWater(tg, rf) ? tg.official / rf.official : tg.ar
 function showSphere() {
   const tg = shown.target, rf = shown.ref, L1 = t(), x = tg.area / rf.area;
   const notes = [L1.sphereNote];
+  if (tg.sphere && !rf.sphere && x > GLOBE_MAX) notes.push(L1.tooMany(nf(GLOBE_MAX, 0)));
   if (tg.gas || rf.gas) notes.push(L1.gasNote);
   if (tg.id === 'SOLAR-EARTH' || rf.id === 'SOLAR-EARTH') notes.push(L1.earthNote);
   $('result').innerHTML = `<h2>${L1.headSphere(esc(nm(tg)), nf(x, x < 10 ? 2 : 0), esc(nm(rf)), rf.id === 'DE-SL')}</h2>
@@ -353,11 +498,12 @@ function showSphere() {
 
 function showResult(m, state) {
   if (!shown) return;
-  if (shown.target.sphere || shown.ref.sphere) { showSphere(); return; }
+  if (shown.ref.sphere || (shown.target.sphere && !shown.globe)) { showSphere(); return; }
   const tg = shown.target, rf = shown.ref, L1 = t();
   const ratio = ratioOf(tg, rf), n = m && m.best ? m.best.count : 0;
   const items = [];
-  items.push(useWater(tg, rf) ? L1.ratioWater(nf(ratio, 2), nf(tg.official, 0), nf(rf.official, 0))
+  items.push(shown.globe ? L1.ratioSphere(nf(ratio, ratio < 100 ? 2 : 1), nf(tg.area, 0), nf(rf.area, 0))
+    : useWater(tg, rf) ? L1.ratioWater(nf(ratio, 2), nf(tg.official, 0), nf(rf.official, 0))
     : L1.ratioLand(nf(ratio, ratio < 100 ? 2 : 1), nf(tg.area, tg.area < 10 ? 2 : 0), nf(rf.area, rf.area < 10 ? 2 : 0)));
   if (ratio >= 1 && tg !== rf) items.push(L1.eff(nf(100 * n / ratio, 0)));
   const kept = keptParts(rf);
@@ -372,7 +518,7 @@ function showResult(m, state) {
     if (m.best.mirrored.some(Boolean)) {
       items.push(L1.mirrored(new Set(m.best.set.filter((s, i) => m.best.mirrored[i] && m.best.part[i] === 0)).size));
     }
-    const off = m.best.copies.filter((cp, i) => m.best.part[i] === 0 && !inBox(cp, shown.view)).length;
+    const off = shown.view ? m.best.copies.filter((cp, i) => m.best.part[i] === 0 && !inBox(cp, shown.view)).length : 0;
     if (off) items.push(L1.remote(off));
   }
   if (state === 'running') items.push(L1.running(m ? m.runs : 0));
@@ -382,10 +528,14 @@ function showResult(m, state) {
   if (tg === rf) notes.push(L1.same);
   else if (tg.area < rf.area) notes.push(L1.smaller(nm(tg), nm(rf)));
   if (state === 'done' && m && m.best && !m.best.complete) notes.push(L1.partial);
-  if (tg.area > 2e6 || rf.area > 2e6) notes.push(L1.big);
+  if (shown.globe) {
+    notes.push(L1.globeNote);
+    if (tg.gas) notes.push(L1.gasNote);
+    if (tg.id === 'SOLAR-EARTH') notes.push(L1.earthNote);
+  } else if (tg.area > 2e6 || rf.area > 2e6) notes.push(L1.big);
   $('result').innerHTML = `<h2>${L1.head(esc(nm(tg)), n, esc(nm(rf)), rf.id === 'DE-SL')}</h2>
 <ul class="facts">${items.map(x => `<li>${x}</li>`).join('')}</ul>${notes.map(x => `<p class="note">${esc(x)}</p>`).join('')}`;
-  $('tag').textContent = L1.tag(nm(tg));
+  $('tag').textContent = shown.globe ? nm(tg) : L1.tag(nm(tg));
   $('cv').setAttribute('aria-label', L1.map(nm(tg), nm(rf)));
 }
 
@@ -411,14 +561,17 @@ async function run() {
     $('result').innerHTML = `<p class="note">${esc(t().nodata)}</p>`; return;
   }
   if (token !== runToken) return;
-  shown = { target: tg, ref: rf, best: null, view: tg.sphere ? null : viewBox(tg) };
+  // Easter egg: a body as territory is puzzled on a globe if the count stays manageable.
+  const globe = tg.sphere && !rf.sphere && tg.area / rf.area <= GLOBE_MAX ? sphereParts(tg.radius) : null;
+  shown = { target: tg, ref: rf, best: null, view: tg.sphere ? null : viewBox(tg),
+    globe: globe && { faces: globe.faces, R: tg.radius } };
   $('waterBox').hidden = !waterOk(tg, rf);
   $('partsBox').hidden = rf.sphere || keptParts(rf).length < 2;
   writeHash();
   draw();
   rows();
   // Easter egg (spheres) and hopeless cases: ratio only, no packing run.
-  if (tg.sphere || rf.sphere || tg === rf || !tg.parts.some(p => p.area >= rf.parts[0].area)) {
+  if (rf.sphere || (tg.sphere && !globe) || tg === rf || !(globe ? globe.parts : tg.parts).some(p => p.area >= rf.parts[0].area)) {
     setBusy(false); showResult(null, 'done'); return;
   }
   showResult(null, 'running');
@@ -434,10 +587,11 @@ async function run() {
   };
   worker.onerror = () => { $('result').innerHTML = `<p class="note">${esc(t().fail)}</p>`; worker = null; setBusy(false); };
   worker.postMessage({
-    target: { parts: tg.parts },
+    target: { parts: globe ? globe.parts : tg.parts },
     reference: { area: rf.area, parts: rf.parts },
+    // 20 globe faces share the board budget the engine would give one map.
     options: { rotations: +$('rot').value, mirror: $('cheat').checked, budgetMs: +$('budget').value,
-      detail: 3000, seed: 1, partsPolicy: $('parts').value },
+      detail: 3000, seed: 1, partsPolicy: $('parts').value, maxBoardCells: globe ? 60000 : 250000 },
   });
 }
 
