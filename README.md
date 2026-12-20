@@ -14,18 +14,21 @@ Status: first version (proof of concept), 16 German Länder as targets, Saarland
   that is packed. This is the upper limit.
 - **Packing**: raster greedy search in a Web Worker (`site/engine.js`). The Saarland mask covers
   every cell the outline touches; free cells are those fully inside the Land. Disjoint cells
-  therefore guarantee no overlap and full containment. Copies are placed bottom-left first,
-  preferring tight fits; restarts with random global rotations run until the time budget ends.
+  therefore guarantee no overlap and full containment. Two greedy rules alternate over restarts:
+  *bottom-left* (fast, tight fits first) and *min-conflict* (place the copy that rules out the
+  fewest other possible placements). Restarts use random global rotations until the time budget ends.
 - **Cheat mode**: optionally allows mirrored Saarlands.
 
-The count is a lower bound: a heuristic, not an optimum. Currently about 50–57 % of the
-area ratio on the larger Länder (e.g. Bayern: 15 copies at a ratio of 26.4).
+The count is a lower bound: a heuristic, not an optimum. Over the 12 Länder larger than two
+Saarlands it places 68 copies against a summed area ratio of 133 (51 %), e.g. Bayern 16 of 26.4.
+`node tools/bench.js` measures this; tested ideas that brought no gain are listed in the engine header.
 
 ## Layout
 
 ```
 site/            the deployed page: index.html, engine.js (packing worker), laender.json (data)
-tools/           prep_laender.py (data build), test_engine.js (tests), render_svg.js (debug render)
+tools/           prep_laender.py (data build), test_engine.js (tests), bench.js (packing quality),
+                 render_svg.js (debug render)
 .github/workflows/pages.yml   tests + GitHub Pages deployment
 ```
 
@@ -64,7 +67,7 @@ One-time setting: *Settings → Pages → Build and deployment → Source: GitHu
 ## Roadmap
 
 1. M0/M1 – Länder data, ratio, raster packer (this version)
-2. M2 – better packing (lattice seed, vector refinement, local search)
+2. M2 – better packing: min-conflict rule added (done; small gain, see benchmark)
 3. M3 – any reference territory (Hamburg with Neuwerk, Bremen with Bremerhaven), component policies
 4. M4 – international states, territories and sub-entities
 5. M5 – image export, English UI, mobile polish

@@ -12,21 +12,29 @@
 //              any vector clipping library.
 //              Feasibility test uses horizontal runs of the mask plus per-row prefix sums of
 //              blocked cells: O(runs) per test instead of O(cells).
-//              Placement order: lowest row first (bottom-left), and within a short band of
-//              rows the candidate with most blocked neighbour cells wins ("tight fit").
+//              Two greedy rules, alternated over restarts (M2):
+//              - bottom-left: lowest row first; within a short band of rows the candidate
+//                with most blocked neighbour cells wins ("tight fit"); fast.
+//              - min-conflict: place the copy that rules out the fewest other feasible
+//                placements (least-degree rule for maximum independent sets); slower, best
+//                on large targets (Bayern 15 -> 16).
 //              Restarts rotate the whole target by a random angle and shift the rotation
 //              set by a random offset; the best count is kept.
+//              Rejected in M2 (no gain on tools/bench.js): double-lattice seed + greedy fill,
+//              ruin-and-recreate, finer cells (detail 6000), 36 rotations.
 // Constraints: Plain ES2017, no imports: must run inside a Blob/file Web Worker and in Node.
 //              Coordinates are planar km (LAEA per territory, see tools/prep_laender.py).
 // Invariants:  Blocked cells only ever grow during one run, so a row in which no orientation
-//              fits stays unusable; the row pointer in packOnce relies on that.
+//              fits stays unusable; the row pointer in greedy() relies on that. Likewise
+//              greedyMinConflict() only ever clears feasibility flags.
 //              Mask row 0 is the lowest row of the shape, so anchor gy compares shapes of
 //              different orientations by their lowest point.
 // Related:     index.html (posts {target, reference, options}, draws "progress"/"done");
 //              laender.json (rings as flat [x0,y0,x1,y1,...] arrays, km).
-// Tests:       node tools/test_engine.js
+// Tests:       node tools/test_engine.js (correctness), node tools/bench.js (quality)
 // Limitations: Count is a lower bound (heuristic). Cell size trades accuracy for speed:
-//              each copy loses about half a cell along its border.
+//              each copy loses about half a cell along its border. Quality plateaus near
+//              51 % of the area ratio over the Länder benchmark (68 copies, sum of ratios 133).
 // === END CONTEXT ===
 'use strict';
 
@@ -133,8 +141,14 @@ function makeOrientation(refRings, ang, mirror, s) {
   }
   for (let k = 0; k < runs.length; k += 3) { runs[k] -= minJ; runs[k + 1] -= minI; runs[k + 2] -= minI; }
   for (let k = 0; k < halo.length; k += 2) { halo[k] -= minI; halo[k + 1] -= minJ; }
+  let sx = 0, sy = 0;
+  for (let k = 0; k < runs.length; k += 3) {
+    const len = runs[k + 2] - runs[k + 1] + 1;
+    sx += len * (runs[k + 1] + runs[k + 2]) / 2; sy += len * runs[k];
+  }
   return {
     ang, mirror, rings, runs: Int32Array.from(runs), halo: Int32Array.from(halo), cells,
+    cx: Math.round(sx / cells), cy: Math.round(sy / cells),
     w: maxI - minI + 1, h: maxJ - minJ + 1, ox: lx0 + minI * s, oy: ly0 + minJ * s,
   };
 }
@@ -148,9 +162,19 @@ function mulberry32(a) {
   };
 }
 
-// One greedy run for a fixed global rotation phi of the target.
-function packOnce(targetRings, refRings, opt, phi, angOff) {
-  const s = opt.cell;
+function makeOris(refRings, opt, angOff) {
+  const oris = [];
+  for (const mir of opt.mirror ? [false, true] : [false]) {
+    for (let k = 0; k < opt.rotations; k++) {
+      oris.push(makeOrientation(refRings, angOff + 2 * Math.PI * k / opt.rotations, mir, opt.cell));
+    }
+  }
+  return oris;
+}
+
+// Raster board of one target at global rotation phi: blocked cells, per-row prefix sums of
+// blocked cells, and the copies placed so far (orientation + anchor cell).
+function makeBoard(targetRings, s, phi) {
   const tr = rotPts(targetRings, phi, false);
   const [a, b, c, d] = bbox(tr);
   const X0 = a - s, Y0 = b - s, W = Math.ceil((c - X0) / s) + 2, H = Math.ceil((d - Y0) / s) + 2;
@@ -164,13 +188,16 @@ function packOnce(targetRings, refRings, opt, phi, angOff) {
     for (let i = 0; i < W; i++) { acc += blocked[r + i]; pre[o + i + 1] = acc; }
   };
   for (let j = 0; j < H; j++) rebuildRow(j);
-
-  const oris = [];
-  const n = opt.rotations;
-  for (const mir of opt.mirror ? [false, true] : [false]) {
-    for (let k = 0; k < n; k++) oris.push(makeOrientation(refRings, angOff + 2 * Math.PI * k / n, mir, s));
-  }
-  const fits = (o, gx, gy) => {
+  const mark = (o, gx, gy, v) => {
+    const R = o.runs;
+    for (let k = 0; k < R.length; k += 3) {
+      const j = gy + R[k];
+      blocked.fill(v, j * W + gx + R[k + 1], j * W + gx + R[k + 2] + 1);
+      rebuildRow(j);
+    }
+  };
+  const B = { W, H, placed: [] };
+  B.fits = (o, gx, gy) => {
     const R = o.runs;
     for (let k = 0; k < R.length; k += 3) {
       const o2 = (gy + R[k]) * W1;
@@ -178,7 +205,7 @@ function packOnce(targetRings, refRings, opt, phi, angOff) {
     }
     return true;
   };
-  const contact = (o, gx, gy) => {
+  B.contact = (o, gx, gy) => {
     const Hl = o.halo; let c2 = 0;
     for (let k = 0; k < Hl.length; k += 2) {
       const i = gx + Hl[k], j = gy + Hl[k + 1];
@@ -186,36 +213,42 @@ function packOnce(targetRings, refRings, opt, phi, angOff) {
     }
     return c2 / Hl.length;
   };
-  const placed = [];
-  let rowPtr = 0;
-  const step = opt.step || 1;
-  const band = Math.max(2, Math.round((opt.band ?? 0.12) * Math.sqrt(oris[0].cells)));
-  // Search on the coarse lattice, then polish the winner on the full cell grid.
-  const refine = p => {
-    let b = p;
-    for (let dy = 1 - step; dy < step; dy++) for (let dx = 1 - step; dx < step; dx++) {
-      const gx = p.gx + dx, gy = p.gy + dy;
-      if (gx < 0 || gy < 0 || gx + p.o.w > W || gy + p.o.h > H || !fits(p.o, gx, gy)) continue;
-      const sc = contact(p.o, gx, gy);
-      if (sc > b.sc) b = { o: p.o, gx, gy, sc };
-    }
-    return b;
+  B.place = (o, gx, gy) => { mark(o, gx, gy, 1); B.placed.push({ o, gx, gy }); };
+  // Placed copies as rings in the target's original frame (rotated back by -phi).
+  B.copies = () => {
+    const cp = Math.cos(-phi), sp = Math.sin(-phi);
+    return B.placed.map(p => p.o.rings.map(r => {
+      const tx = X0 + p.gx * s - p.o.ox, ty = Y0 + p.gy * s - p.o.oy;
+      const out = new Float64Array(r.length);
+      for (let k = 0; k < r.length; k += 2) {
+        const x = r[k] + tx, y = r[k + 1] + ty;
+        out[k] = cp * x - sp * y; out[k + 1] = sp * x + cp * y;
+      }
+      return out;
+    }));
   };
+  return B;
+}
+
+// Greedy fill. Bottom-left band: only anchors whose lowest row lies within `band` rows of
+// the lowest feasible row compete; the share of blocked halo cells wins.
+// Rejected: letting ALL feasible anchors compete on contact (global tight fit) — it fills
+// border pockets first and lost 20-25 % copies on Bayern/Hessen in tests.
+function greedy(B, oris, opt) {
+  const { W, H } = B;
+  const band = Math.max(2, Math.round((opt.band ?? 0.12) * Math.sqrt(oris[0].cells)));
+  let rowPtr = 0;
   for (;;) {
-    // Bottom-left band: only anchors whose lowest row lies within `band` rows of the
-    // lowest feasible row compete; the share of blocked halo cells wins.
-    // Rejected: letting ALL feasible anchors compete on contact (global tight fit) —
-    // it fills border pockets first and lost 20-25 % copies on Bayern/Hessen in tests.
     let pool = [], top = -1, firstRow = -1;
-    for (let gy = rowPtr; gy < H; gy += step) {
+    for (let gy = rowPtr; gy < H; gy++) {
       if (firstRow >= 0 && gy >= firstRow + band) break;
       let rowHas = false;
       for (const o of oris) {
         if (gy + o.h > H) continue;
-        for (let gx = 0; gx + o.w <= W; gx += step) {
-          if (!fits(o, gx, gy)) continue;
+        for (let gx = 0; gx + o.w <= W; gx++) {
+          if (!B.fits(o, gx, gy)) continue;
           rowHas = true;
-          const sc = contact(o, gx, gy);
+          const sc = B.contact(o, gx, gy);
           if (sc > top - opt.slack) {
             if (sc > top) { top = sc; pool = pool.filter(p => p.sc > top - opt.slack); }
             pool.push({ o, gx, gy, sc });
@@ -223,34 +256,73 @@ function packOnce(targetRings, refRings, opt, phi, angOff) {
         }
       }
       if (rowHas && firstRow < 0) firstRow = gy;
-      if (!rowHas && firstRow < 0) rowPtr = gy + step;
+      if (!rowHas && firstRow < 0) rowPtr = gy + 1;
     }
-    if (!pool.length) break;
-    // On restarts, ties (or near-ties within opt.slack) are broken at random. slack > 0
-    // cost copies in tests (Bayern 15 -> 14, Hessen 4 -> 3), so the default is 0.
+    if (!pool.length) return;
+    // Ties (or near-ties within opt.slack) are broken at random when opt.rnd is set.
     let best = pool[0];
     if (opt.rnd && pool.length > 1) best = pool[Math.floor(opt.rnd() * pool.length)];
     else for (const p of pool) if (p.sc > best.sc) best = p;
-    best = refine(best);
-    const { o, gx, gy } = best, R = o.runs;
-    for (let k = 0; k < R.length; k += 3) {
-      const j = gy + R[k];
-      for (let i = gx + R[k + 1]; i <= gx + R[k + 2]; i++) blocked[j * W + i] = 1;
-      rebuildRow(j);
-    }
-    placed.push({ o, tx: X0 + gx * s - o.ox, ty: Y0 + gy * s - o.oy });
+    B.place(best.o, best.gx, best.gy);
   }
-  // Back to the target's original frame: rotate placed rings by -phi.
-  const cphi = Math.cos(-phi), sphi = Math.sin(-phi);
-  const copies = placed.map(p => p.o.rings.map(r => {
-    const out = new Float64Array(r.length);
-    for (let k = 0; k < r.length; k += 2) {
-      const x = r[k] + p.tx, y = r[k + 1] + p.ty;
-      out[k] = cphi * x - sphi * y; out[k + 1] = sphi * x + cphi * y;
+}
+
+// Min-conflict greedy: every feasible placement (orientation + anchor) is known; place the
+// one that rules out the fewest other feasible placements, estimated as the number of
+// feasible placements whose centre lies within +-D cells of its centre (summed-area table).
+// This is the classic least-degree rule for maximum independent sets.
+function greedyMinConflict(B, oris, opt, rnd) {
+  const { W, H } = B, N = W * H;
+  const D = Math.round((opt.conflictRadius ?? 0.9) * Math.sqrt(oris[0].cells));
+  const feas = oris.map(() => new Uint8Array(N));
+  const cnt = new Int32Array(N);
+  oris.forEach((o, k) => {
+    for (let gy = 0; gy + o.h <= H; gy++) for (let gx = 0; gx + o.w <= W; gx++) {
+      if (B.fits(o, gx, gy)) { feas[k][gy * W + gx] = 1; cnt[(gy + o.cy) * W + gx + o.cx]++; }
     }
-    return out;
-  }));
-  return { count: placed.length, copies, mirrored: placed.map(p => p.o.mirror) };
+  });
+  const W1 = W + 1, sat = new Int32Array(W1 * (H + 1));
+  const buildSat = () => {
+    for (let j = 0; j < H; j++) {
+      let row = 0;
+      for (let i = 0; i < W; i++) { row += cnt[j * W + i]; sat[(j + 1) * W1 + i + 1] = sat[j * W1 + i + 1] + row; }
+    }
+  };
+  const box = (x, y) => {
+    const xa = Math.max(0, x - D), xb = Math.min(W, x + D + 1), ya = Math.max(0, y - D), yb = Math.min(H, y + D + 1);
+    return sat[yb * W1 + xb] - sat[ya * W1 + xb] - sat[yb * W1 + xa] + sat[ya * W1 + xa];
+  };
+  const slack = opt.conflictSlack ?? 0;
+  for (;;) {
+    buildSat();
+    let bestSc = Infinity, pool = [];
+    oris.forEach((o, k) => {
+      const f = feas[k];
+      for (let a = 0; a < N; a++) {
+        if (!f[a]) continue;
+        const gx = a % W, gy = (a - gx) / W;
+        const sc = box(gx + o.cx, gy + o.cy);
+        if (sc <= bestSc * (1 + slack)) {
+          if (sc < bestSc) { bestSc = sc; pool = pool.filter(p => p[0] <= bestSc * (1 + slack)); }
+          pool.push([sc, k, gx, gy]);
+        }
+      }
+    });
+    if (!pool.length) return;
+    const pk = rnd && pool.length > 1 ? pool[Math.floor(rnd() * pool.length)] : pool.reduce((p, q) => (q[0] < p[0] ? q : p));
+    const o0 = oris[pk[1]];
+    B.place(o0, pk[2], pk[3]);
+    // Only placements whose box overlaps the new copy's box can have become infeasible.
+    oris.forEach((o, k) => {
+      const f = feas[k];
+      for (let gy = Math.max(0, pk[3] - o.h + 1); gy <= Math.min(H - o.h, pk[3] + o0.h - 1); gy++) {
+        for (let gx = Math.max(0, pk[2] - o.w + 1); gx <= Math.min(W - o.w, pk[2] + o0.w - 1); gx++) {
+          const a = gy * W + gx;
+          if (f[a] && !B.fits(o, gx, gy)) { f[a] = 0; cnt[(gy + o.cy) * W + gx + o.cx]--; }
+        }
+      }
+    });
+  }
 }
 
 function pointIn(rings, x, y) {
@@ -280,19 +352,35 @@ function validate(targetRings, copies) {
   return bad;
 }
 
-// Runs restarts until the time budget is spent; reports each improvement.
+// Restarts until the time budget is spent, alternating the two greedy rules: run 0 is
+// bottom-left (fast first answer), run 1 min-conflict, both at phi = 0; later runs use a
+// random global rotation phi, a random rotation offset and randomised tie-breaks.
+// Rejected (tested in M2, no gain on the Länder benchmark): a double-lattice seed followed
+// by greedy fill (interior too small next to the border), and ruin-and-recreate around a
+// random copy (never improved a greedy-complete layout).
+// Each improvement is reported.
 function pack(target, reference, opt, report) {
   const t0 = Date.now();
   const rnd = mulberry32(opt.seed || 1);
   opt.cell = Math.sqrt(reference.area / opt.detail);
   let best = null, runs = 0;
   do {
-    const phi = runs === 0 ? 0 : rnd() * 2 * Math.PI;
-    const off = runs === 0 ? 0 : rnd() * 2 * Math.PI / opt.rotations;
-    const o2 = runs === 0 ? { ...opt, rnd: null, slack: 0 } : { ...opt, rnd, slack: opt.slack ?? 0 };
-    const r = packOnce(target.rings, reference.rings, o2, phi, off);
+    const first = runs < 2;
+    const phi = first ? 0 : rnd() * 2 * Math.PI;
+    const off = first ? 0 : rnd() * 2 * Math.PI / opt.rotations;
+    const oris = makeOris(reference.rings, opt, off);
+    const B = makeBoard(target.rings, opt.cell, phi);
+    const rule = runs % 2 === 1 && opt.minConflict !== false ? 'min-conflict' : 'bottom-left';
+    if (rule === 'min-conflict') {
+      greedyMinConflict(B, oris, first ? opt : { ...opt, conflictSlack: opt.conflictSlack ?? 0.05 }, first ? null : rnd);
+    } else {
+      greedy(B, oris, first ? { ...opt, rnd: null, slack: 0 } : { ...opt, rnd, slack: opt.slack ?? 0 });
+    }
     runs++;
-    if (!best || r.count > best.count) { best = r; report && report({ type: 'progress', best, runs, ms: Date.now() - t0 }); }
+    if (!best || B.placed.length > best.count) {
+      best = { count: B.placed.length, copies: B.copies(), mirrored: B.placed.map(p => p.o.mirror), rule };
+      report && report({ type: 'progress', best, runs, ms: Date.now() - t0 });
+    }
     if (opt.maxRuns && runs >= opt.maxRuns) break;
   } while (Date.now() - t0 < opt.budgetMs);
   const bad = validate(target.rings, best.copies);
@@ -300,7 +388,7 @@ function pack(target, reference, opt, report) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { pack, packOnce, rasterize, makeOrientation, validate, pointIn };
+  module.exports = { pack, makeBoard, greedy, greedyMinConflict, mulberry32, makeOris, rasterize, makeOrientation, validate, pointIn };
 } else {
   self.onmessage = e => {
     const { target, reference, options } = e.data;
