@@ -29,6 +29,11 @@ The count is a lower bound: a heuristic, not an optimum. Over the 12 Länder lar
 Saarlands it places 68 copies against a summed area ratio of 133 (51 %), e.g. Bayern 16 of 26.4.
 `node tools/bench.js` measures this; tested ideas that brought no gain are listed in the engine header.
 
+Easter egg: the last entry of the country list, *Sonnensystem / Solar system*, holds the Sun,
+planets, dwarf planets and large moons as spheres (area 4πr² from the mean radius per JPL/NASA,
+Sun per IAU 2015 Resolution B3; gas giants at the 1-bar level). Ratio only, no puzzle, e.g.
+`#solar-mars` ≈ 54,394 Saarlands.
+
 ## Layout
 
 ```

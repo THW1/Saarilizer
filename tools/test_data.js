@@ -20,6 +20,14 @@ for (const c of idx) {
   const file = path.join(dir, `${c.id}.json`);
   if (!fs.existsSync(file)) { fail(`missing file for ${c.id}`); continue; }
   const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (doc.special) {  // solar-system easter egg: spheres, no outlines
+    for (const u of doc.subs) {
+      if (!(u.sphere && u.area > 1e5 && Math.abs(u.area - 4 * Math.PI * u.radius ** 2) < 1)) fail(`${u.id}: bad sphere`);
+      if (ids.has(u.id)) fail(`duplicate id ${u.id}`);
+      ids.add(u.id);
+    }
+    continue;
+  }
   for (const t of [doc, ...doc.subs]) {
     if (!(t.area >= 5)) fail(`${t.id}: area ${t.area} below 5 km²`);
     if (!t.parts.length || !t.parts.every(p => p.rings.length && p.rings.every(r => r.length >= 6 && r.length % 2 === 0))) fail(`${t.id}: bad rings`);

@@ -23,6 +23,8 @@ Decisions:   Land area for packing; whole copies only, ratio printed beside the 
              Permalink = #<target id>--<reference id>, ids lowercase (deu, de-by, fra, us-tx);
              older #bayern--hamburg links (German Land slugs) still resolve.
              Language: stored choice, else browser language (de* -> German, else English).
+             Easter egg: "Sonnensystem" (data/SOLAR.json) at the end of the country list:
+             planets and moons as spheres, ratio only, no packing (decision of 20 Dec 2026).
 Related:     engine.js (Web Worker, packing; posts progress/done); fonts/ (self-hosted
              Libre Franklin, no third-party requests).
 Limitations: Natural Earth 1:10M boundaries; very large countries are distorted towards
@@ -173,6 +175,12 @@ const T = {
     big: 'Sehr große Gebiete sind zum Rand hin verzerrt dargestellt; die Flächen stimmen.',
     smaller: (t, r) => `${t} ist kleiner als ${r}: hier passt keine ganze Kopie hinein.`,
     same: 'Gebiet und Maßeinheit sind dasselbe: das Verhältnis ist 1.',
+    headSphere: (t, x, r, sl) => `${t} ≈ <span class="big">${x}</span> ${sl ? 'Saarländer' : '× ' + r}`,
+    ratioSphere: (x, a, b) => `Flächenverhältnis <b>${x}</b> (${a} km² ÷ ${b} km²)`,
+    sphereNote: 'Osterei: Himmelskörper zählen nur über die Fläche ihrer Kugeloberfläche (aus dem mittleren Radius nach JPL/NASA, die Sonne nach der IAU); gepuzzelt wird nur auf Landkarten.',
+    gasNote: 'Gasplaneten und die Sonne haben keine feste Oberfläche: gezählt wird an der 1-bar-Druckhöhe bzw. an der Photosphäre.',
+    earthNote: 'Die Erdoberfläche schließt die Ozeane ein; Landfläche allein ist etwa so groß wie die ganze Marsoberfläche.',
+    allTitleSol: r => `Himmelskörper in ${r === 'Saarland' ? 'Saarländern' : 'Einheiten ' + r}`,
     tag: t => `${t}, Norden oben`, map: (t, r) => `Karte von ${t} mit eingepuzzelten Kopien von ${r}`,
     allTitle: (c, r) => `Regionen von ${c} in ${r === 'Saarland' ? 'Saarländern' : 'Einheiten ' + r}`,
     allText: w => `Flächenverhältnis (${w ? 'amtliche Gesamtfläche mit Wasser' : 'Landfläche'}). Das ist die Obergrenze; wie viele ganze Kopien wirklich hineinpassen, zeigt das Puzzle oben. Klick auf eine Region startet sie.`,
@@ -208,6 +216,12 @@ const T = {
     big: 'Very large territories are drawn distorted towards their edges; the areas are exact.',
     smaller: (t, r) => `${t} is smaller than ${r}: no whole copy fits.`,
     same: 'Territory and unit are the same: the ratio is 1.',
+    headSphere: (t, x, r) => `${t} ≈ <span class="big">${x}</span> × ${r}`,
+    ratioSphere: (x, a, b) => `Area ratio <b>${x}</b> (${a} km² ÷ ${b} km²)`,
+    sphereNote: 'Easter egg: celestial bodies count by the area of their sphere only (from the mean radius per JPL/NASA, the Sun per the IAU); puzzling happens on maps only.',
+    gasNote: 'Gas giants and the Sun have no solid surface: the 1-bar pressure level or the photosphere is used.',
+    earthNote: "Earth's surface includes the oceans; its land area alone is about the size of the whole surface of Mars.",
+    allTitleSol: r => `Celestial bodies in units of ${r}`,
     tag: t => `${t}, north up`, map: (t, r) => `Map of ${t} with copies of ${r} puzzled in`,
     allTitle: (c, r) => `Regions of ${c} in units of ${r}`,
     allText: w => `Area ratio (${w ? 'official total area incl. water' : 'land area'}). This is the upper limit; the puzzle above shows how many whole copies really fit. Click a region to run it.`,
@@ -238,6 +252,7 @@ const loadCountry = id => files[id] || (files[id] = fetch(`data/${id}.json?v=${B
 async function pick(cSel, rSel) {
   const c = await loadCountry($(cSel).value);
   const rid = $(rSel).value;
+  if (c.special) return c.subs.find(u => u.id === rid) || c.subs[0];  // easter egg: always a body
   return rid ? c.subs.find(u => u.id === rid) || c : c;
 }
 
@@ -274,6 +289,13 @@ function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
   if (!shown) return;
+  if (!shown.view) {  // easter egg: a plain sphere, sized to the panel
+    const R = Math.min(w, h) * 0.38;
+    g.beginPath(); g.arc(w / 2, h / 2, R, 0, 2 * Math.PI);
+    g.fillStyle = css(shown.target.gas ? '--claret' : '--teal'); g.globalAlpha = 0.85; g.fill(); g.globalAlpha = 1;
+    g.lineWidth = 1.5; g.strokeStyle = css('--line'); g.stroke();
+    return;
+  }
   const [a, b, c, d] = shown.view;
   const pad = 24, sc = Math.min((w - 2 * pad) / (c - a), (h - 2 * pad - 20) / (d - b));
   const ox = (w - (c - a) * sc) / 2, oy = (h - 20 - (d - b) * sc) / 2;
@@ -292,7 +314,7 @@ function draw() {
   g.lineWidth = 1.2; g.strokeStyle = css('--line'); g.stroke();
   const cols = [css('--teal'), css('--claret')];
   const B = shown.best;
-  const fs = Math.max(10, Math.min(22, Math.sqrt(shown.ref.parts[0].area) * sc / 5));
+  const fs = B ? Math.max(10, Math.min(22, Math.sqrt(shown.ref.parts[0].area) * sc / 5)) : 0;
   if (B) B.copies.forEach((cp, i) => {
     path(cp);
     g.fillStyle = cols[B.set[i] % 2]; g.globalAlpha = B.mirrored[i] ? 0.55 : 0.85; g.fill();
@@ -318,8 +340,20 @@ const waterOk = (tg, rf) => tg.official && rf.official;
 const useWater = (tg, rf) => $('water').checked && waterOk(tg, rf);
 const ratioOf = (tg, rf) => useWater(tg, rf) ? tg.official / rf.official : tg.area / rf.area;
 
+function showSphere() {
+  const tg = shown.target, rf = shown.ref, L1 = t(), x = tg.area / rf.area;
+  const notes = [L1.sphereNote];
+  if (tg.gas || rf.gas) notes.push(L1.gasNote);
+  if (tg.id === 'SOLAR-EARTH' || rf.id === 'SOLAR-EARTH') notes.push(L1.earthNote);
+  $('result').innerHTML = `<h2>${L1.headSphere(esc(nm(tg)), nf(x, x < 10 ? 2 : 0), esc(nm(rf)), rf.id === 'DE-SL')}</h2>
+<ul class="facts"><li>${L1.ratioSphere(nf(x, x < 10 ? 4 : x < 1000 ? 1 : 0), nf(tg.area, 0), nf(rf.area, rf.area < 10 ? 2 : 0))}</li></ul>${notes.map(n => `<p class="note">${esc(n)}</p>`).join('')}`;
+  $('tag').textContent = shown.view ? L1.tag(nm(tg)) : nm(tg);
+  $('cv').setAttribute('aria-label', nm(tg));
+}
+
 function showResult(m, state) {
   if (!shown) return;
+  if (shown.target.sphere || shown.ref.sphere) { showSphere(); return; }
   const tg = shown.target, rf = shown.ref, L1 = t();
   const ratio = ratioOf(tg, rf), n = m && m.best ? m.best.count : 0;
   const items = [];
@@ -377,13 +411,16 @@ async function run() {
     $('result').innerHTML = `<p class="note">${esc(t().nodata)}</p>`; return;
   }
   if (token !== runToken) return;
-  shown = { target: tg, ref: rf, best: null, view: viewBox(tg) };
+  shown = { target: tg, ref: rf, best: null, view: tg.sphere ? null : viewBox(tg) };
   $('waterBox').hidden = !waterOk(tg, rf);
-  $('partsBox').hidden = keptParts(rf).length < 2;
+  $('partsBox').hidden = rf.sphere || keptParts(rf).length < 2;
   writeHash();
   draw();
   rows();
-  if (tg === rf || !tg.parts.some(p => p.area >= rf.parts[0].area)) { setBusy(false); showResult(null, 'done'); return; }
+  // Easter egg (spheres) and hopeless cases: ratio only, no packing run.
+  if (tg.sphere || rf.sphere || tg === rf || !tg.parts.some(p => p.area >= rf.parts[0].area)) {
+    setBusy(false); showResult(null, 'done'); return;
+  }
   showResult(null, 'running');
   worker = new Worker(`engine.js?v=${BUILD}`);
   setBusy(true);
@@ -416,23 +453,25 @@ function rows() {
     for (const u of list) { const full = f.subs.find(x => x.id === u.id); if (full) u.official = full.official; }
     list.sort((p, q) => ratioOf(q, rf) - ratioOf(p, rf));
     const max = ratioOf(list[0], rf) || 1, shownList = list.slice(0, 60);
-    $('allTitle').textContent = t().allTitle(nm(c), nm(rf));
+    $('allTitle').textContent = c.special ? t().allTitleSol(nm(rf)) : t().allTitle(nm(c), nm(rf));
     $('allText').textContent = t().allText(useWater(list[0], rf));
     $('rows').innerHTML = shownList.map(x => `<button type="button" class="row" data-id="${esc(x.id)}"><span>${esc(nm(x))}</span><span class="bar" style="width:${(100 * ratioOf(x, rf) / max).toFixed(1)}%"></span><span class="v">${nf(ratioOf(x, rf), ratioOf(x, rf) < 100 ? 2 : 0)}</span></button>`).join('');
   }).catch(() => {});
 }
 
 function fillCountries() {
-  const opts = [...IDX].sort((p, q) => nm(p).localeCompare(nm(q), t().locale))
+  // The solar-system easter egg sits at the very end, after all countries.
+  const opts = [...IDX].sort((p, q) => (!!p.special - !!q.special) || nm(p).localeCompare(nm(q), t().locale))
     .map(x => `<option value="${esc(x.id)}">${esc(nm(x))}</option>`).join('');
   for (const id of ['tc', 'rc']) { const v = $(id).value; $(id).innerHTML = opts; if (v) $(id).value = v; }
 }
 function fillRegions(cSel, rSel, keep) {
   const c = IDX.find(x => x.id === $(cSel).value);
-  const subs = c ? [...c.subs].sort((p, q) => nm(p).localeCompare(nm(q), t().locale)) : [];
-  $(rSel).innerHTML = `<option value="">${esc(t().whole)}</option>` +
+  const special = c && c.special;  // bodies stay in order from the Sun outwards, no "whole" entry
+  const subs = c ? (special ? c.subs : [...c.subs].sort((p, q) => nm(p).localeCompare(nm(q), t().locale))) : [];
+  $(rSel).innerHTML = (special ? '' : `<option value="">${esc(t().whole)}</option>`) +
     subs.map(u => `<option value="${esc(u.id)}">${esc(nm(u))}</option>`).join('');
-  $(rSel).value = keep && subs.some(u => u.id === keep) ? keep : '';
+  $(rSel).value = keep && subs.some(u => u.id === keep) ? keep : special ? subs[0].id : '';
   $(rSel).disabled = !subs.length;
 }
 
