@@ -46,6 +46,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
+      # Cache busting: page, worker and data URLs carry the commit hash (see index.html BUILD).
+      - run: sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
