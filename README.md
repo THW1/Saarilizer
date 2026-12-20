@@ -43,6 +43,7 @@ tools/           prep_world.py (data build), test_engine.js (tests), bench.js (p
 
 ```sh
 python3 -m http.server -d site 8000     # then open http://localhost:8000/
+node tools/test_data.js                 # sanity checks on site/data
 node tools/test_engine.js               # all Länder, 3 s each; SAARI_BUDGET_MS=500 for a quick run
 node tools/render_svg.js Bayern 3000 3000 bayern.svg   # debug picture of one result
 ```
@@ -71,8 +72,11 @@ One-time setting: *Settings → Pages → Build and deployment → Source: GitHu
 ## Data and licences
 
 - Code: MIT (see `LICENSE`).
+- Font: Libre Franklin, SIL Open Font License 1.1 (`site/fonts/OFL.txt`), served from this site, so
+  the page makes no third-party requests.
 - Boundaries: [Natural Earth](https://www.naturalearthdata.com/) 1:10M admin-0 and admin-1,
-  public domain. They imply no position on disputed areas. At this scale the Saarland measures
+  public domain. They imply no position on disputed areas. Territories under 5 km² are left out
+  (at this scale they are crude boxes). At this scale the Saarland measures
   2,654 km² (official: 2,572 km²) and Hamburg lacks Neuwerk.
 - Official total areas of the German Länder: Statistikportal des Bundes und der Länder, 2023.
 
