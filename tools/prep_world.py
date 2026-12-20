@@ -20,9 +20,10 @@
 #              flat [x0,y0,x1,y1,...] in km, not closed; the page fills even-odd.
 #              German Länder keep "official" (total area incl. inland water, Statistikportal
 #              2023) for the page's German-only water ratio.
+#              Easter egg: data/SOLAR.json ("Sonnensystem"), bodies as spheres, ratio only.
 # Usage:       python3 tools/prep_world.py data/ne_admin0.geojson data/ne_admin1.geojson site/data
 # === END CONTEXT ===
-import json, os, sys
+import json, math, os, sys
 from shapely.geometry import shape
 from shapely.ops import transform
 from shapely.validation import make_valid
@@ -34,6 +35,33 @@ OFFICIAL_DE = {  # km², Statistikportal des Bundes und der Länder, Fläche 202
     "DE-RP": 19857.96, "DE-SL": 2572.01, "DE-SN": 18449.86, "DE-ST": 20554.84, "DE-SH": 15804.31,
     "DE-TH": 16202.39,
 }
+
+# Easter egg: (id, German name, English name, mean radius km, gas giant?).
+# Planets and dwarf planets: JPL Solar System Dynamics, "Planetary Physical Parameters";
+# moons: JPL "Planetary Satellite Physical Parameters"; Sun: IAU 2015 Resolution B3 nominal
+# solar radius (photosphere). Gas giants: radius at the 1-bar level (no solid surface).
+SOLAR = [
+    ("SUN", "Sonne", "Sun", 695700.0, True),
+    ("MERCURY", "Merkur", "Mercury", 2439.4, False),
+    ("VENUS", "Venus", "Venus", 6051.8, False),
+    ("EARTH", "Erde", "Earth", 6371.0084, False),
+    ("MOON", "Mond", "Moon", 1737.4, False),
+    ("MARS", "Mars", "Mars", 3389.50, False),
+    ("CERES", "Ceres", "Ceres", 469.7, False),
+    ("JUPITER", "Jupiter", "Jupiter", 69911.0, True),
+    ("IO", "Io", "Io", 1821.49, False),
+    ("EUROPA", "Europa", "Europa", 1560.80, False),
+    ("GANYMEDE", "Ganymed", "Ganymede", 2631.20, False),
+    ("CALLISTO", "Kallisto", "Callisto", 2410.30, False),
+    ("SATURN", "Saturn", "Saturn", 58232.0, True),
+    ("TITAN", "Titan", "Titan", 2574.76, False),
+    ("URANUS", "Uranus", "Uranus", 25362.0, True),
+    ("NEPTUNE", "Neptun", "Neptune", 24622.0, True),
+    ("TRITON", "Triton", "Triton", 1352.60, False),
+    ("PLUTO", "Pluto", "Pluto", 1188.3, False),
+    ("CHARON", "Charon", "Charon", 606.0, False),
+    ("ERIS", "Eris", "Eris", 1200.0, False),
+]
 
 # Short common names where Natural Earth uses the long official form.
 NAME_FIX = {"DE-HB": {"de": "Bremen", "en": "Bremen"}}
@@ -128,6 +156,16 @@ def main(a0, a1, outdir):
                       "subs": [{"id": u["id"], "name": u["name"], "area": u["area"]} for u in doc["subs"]]})
         print(f"{cid} {doc['name']['en']:30s} {area:12.0f} km²  units {len(doc['subs'])}", file=sys.stderr)
     index.sort(key=lambda c: c["name"]["en"] or "")
+    # Easter egg: solar-system bodies, ratio only (sphere surface 4 pi r², no outline).
+    bodies = []
+    for bid, de, en, r, gas in SOLAR:
+        bodies.append({"id": f"SOLAR-{bid}", "name": {"de": de, "en": en}, "area": round(4 * math.pi * r * r, 1),
+                       "radius": r, "sphere": True, "gas": gas, "parts": []})
+    with open(os.path.join(outdir, "SOLAR.json"), "w", encoding="utf-8") as fh:
+        json.dump({"id": "SOLAR", "name": {"de": "Sonnensystem", "en": "Solar system"}, "area": 0,
+                   "special": True, "parts": [], "subs": bodies}, fh, ensure_ascii=False, separators=(",", ":"))
+    index.append({"id": "SOLAR", "name": {"de": "Sonnensystem", "en": "Solar system"}, "area": 0, "special": True,
+                  "subs": [{"id": b["id"], "name": b["name"], "area": b["area"]} for b in bodies]})
     with open(os.path.join(outdir, "index.json"), "w", encoding="utf-8") as fh:
         json.dump(index, fh, ensure_ascii=False, separators=(",", ":"))
 
