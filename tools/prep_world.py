@@ -40,6 +40,8 @@ OFFICIAL_DE = {  # km², Statistikportal des Bundes und der Länder, Fläche 202
 # Planets and dwarf planets: JPL Solar System Dynamics, "Planetary Physical Parameters";
 # moons: JPL "Planetary Satellite Physical Parameters"; Sun: IAU 2015 Resolution B3 nominal
 # solar radius (photosphere). Gas giants: radius at the 1-bar level (no solid surface).
+# CTX: Ids are SOLAR-* because Natural Earth uses ADM0_A3 "SOL" for Somaliland.
+# Used-by: tools/prep_world.py::main | Depends: site/index.html::pick (the "special" country)
 SOLAR = [
     ("SUN", "Sonne", "Sun", 695700.0, True),
     ("MERCURY", "Merkur", "Mercury", 2439.4, False),
@@ -73,6 +75,9 @@ def polys(g):
     return [p for p in getattr(g, "geoms", []) if p.geom_type == "Polygon"] + \
            [q for p in getattr(g, "geoms", []) if p.geom_type == "MultiPolygon" for q in p.geoms]
 
+# CTX: Per-territory equal-area projection; every area and shape on the page comes from here.
+# Used-by: tools/prep_world.py::main
+# Rejected: centroid of the whole multipolygon — France's centre would fall in the Atlantic.
 def planar(geom):
     """Project into the territory's own LAEA plane; return (area km², parts).
     Centre = centroid of the largest component: for France the centre of the whole

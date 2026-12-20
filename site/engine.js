@@ -91,6 +91,9 @@ function rasterize(rings, X0, Y0, s, W, H) {
   return { inside, edge };
 }
 
+// CTX: Border-cell walk; the no-overlap and containment guarantee rests on it marking every touched cell.
+// Used-by: site/engine.js::rasterize
+// Invariant: true supercover (corner crossings mark both neighbours); never stop before the end cell.
 // Amanatides-Woo grid walk in cell units. At exact corner crossings both side
 // cells are marked too, so the walk is a true supercover (no corner clipping missed).
 function traverse(x0, y0, x1, y1, mark) {
@@ -401,6 +404,10 @@ function validate(ringsOf, copies) {
 // Multi-part targets (M4): every target component big enough for some reference part
 // gets its own board, so far-apart parts (France with its overseas départements) do not
 // blow up one bounding box. Each improvement is reported.
+// CTX: Entry point and result contract shared with the page and the tools.
+// Used-by: site/engine.js::self.onmessage, site/index.html::run, tools/test_engine.js, tools/bench.js
+// Invariant: best.copies/part/set/board/mirrored are parallel arrays; best.board indexes
+//            target.parts as passed in (the page maps globe copies back to faces with it).
 function pack(target, reference, opt0, report) {
   let opt = { ...opt0 };  // never write into the caller's options
   const t0 = Date.now();
@@ -485,6 +492,8 @@ function pack(target, reference, opt0, report) {
 if (typeof module !== 'undefined') {
   module.exports = { pack, makeBoard, greedy, greedyMinConflict, mulberry32, makeOris, rasterize, makeOrientation, validate, pointIn };
 } else {
+  // CTX: Worker message contract. Depends: site/index.html::run (posts {target: {parts},
+  // reference: {area, parts}, options}); replies 'progress' messages, then one 'done'.
   self.onmessage = e => {
     const { target, reference, options } = e.data;
     const toArr = rs => rs.map(r => Float64Array.from(r));
