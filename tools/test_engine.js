@@ -15,6 +15,9 @@ const E = require(path.join(__dirname, '../site/engine.js'));
 const L = require(path.join(__dirname, '../site/laender.json'));
 
 const F = rs => rs.map(r => Float64Array.from(r));
+// laender.json stores components (parts); a whole territory is all parts' rings.
+const flat = t => t.parts.flatMap(p => p.rings);
+const asRef = t => ({ ...t, parts: t.parts.map(p => ({ area: p.area, rings: F(p.rings) })) });
 function overlapCheck(target, copies, s) {
   const all = [target.rings, ...copies];
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -50,14 +53,30 @@ if (r.best.count !== 6) fail('square packing with mirroring');
 const budgetMs = +(process.env.SAARI_BUDGET_MS || 3000);
 
 const ref = L.find(t => t.name === 'Saarland');
-const refF = { ...ref, rings: F(ref.rings) };
+const refF = asRef(ref);
 const only = process.argv[2];
 for (const t of L) {
   if (only && t.name !== only) continue;
-  const tg = { ...t, rings: F(t.rings) };
+  const tg = { ...t, rings: F(flat(t)) };
   const res = E.pack(tg, refF, { rotations: 24, detail: 3000, budgetMs, seed: 1, mirror: false });
   const ov = overlapCheck(tg, res.best.copies, res.cell / 4);
   if (res.bad || ov.twiceKm2 > 0 || ov.outsideKm2 > 0) fail(`${t.name}: overlap or copy outside the Land`);
   if (t.area > 2 * ref.area && res.best.count < 1) fail(`${t.name}: nothing placed`);
   console.log(`${t.name.padEnd(24)} ratio ${(t.area / ref.area).toFixed(2).padStart(6)}  fit ${String(res.best.count).padStart(3)}  runs ${String(res.runs).padStart(3)}  ${res.ms} ms  vertexOut ${res.bad}  overlap ${ov.twiceKm2.toFixed(2)} km²  outside ${ov.outsideKm2.toFixed(2)} km²`);
+}
+
+// Other references, including multi-part ones (Bremen: 2 parts, Mecklenburg-Vorpommern: 3 kept).
+for (const [tn, rn] of [['Niedersachsen', 'Bremen'], ['Brandenburg', 'Berlin'], ['Schleswig-Holstein', 'Hamburg'],
+                        ['Bayern', 'Mecklenburg-Vorpommern'], ['Bayern', 'Hessen']]) {
+  const t = L.find(x => x.name === tn), rf = L.find(x => x.name === rn);
+  const tg = { ...t, rings: F(flat(t)) };
+  for (const partsPolicy of ['free', 'main']) {
+    const res = E.pack(tg, asRef(rf), { rotations: 24, detail: 3000, budgetMs, seed: 1, partsPolicy });
+    const ov = overlapCheck(tg, res.best.copies, res.cell / 4);
+    const perPart = res.best.part.reduce((m, k) => (m[k] = (m[k] || 0) + 1, m), {});
+    const complete = Object.values(perPart).every(n => n === res.best.count);
+    if (res.bad || ov.twiceKm2 > 0 || ov.outsideKm2 > 0) fail(`${rn} in ${tn}: overlap or outside`);
+    if (!complete) fail(`${rn} in ${tn}: incomplete copy sets ${JSON.stringify(perPart)}`);
+    console.log(`${(rn + ' in ' + tn).padEnd(40)} ${partsPolicy.padEnd(5)} ratio ${(t.area / rf.area).toFixed(2).padStart(6)}  fit ${String(res.best.count).padStart(3)}  parts ${res.parts}  overlap ${ov.twiceKm2.toFixed(2)}  outside ${ov.outsideKm2.toFixed(2)}`);
+  }
 }
